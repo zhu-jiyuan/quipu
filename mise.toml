@@ -1,0 +1,66 @@
+[tools]
+node = "24"
+pnpm = "12"
+
+[env]
+# SwiftUI's macros ship with Xcode's toolchain, not the Command Line Tools.
+DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
+
+# Whole repository. Add each new platform's tasks to `depends` here.
+
+[tasks.build]
+description = "Build every app"
+depends = ["macos:build"]
+
+[tasks.test]
+description = "Run every unit test suite"
+depends = ["core:test"]
+
+[tasks.clean]
+description = "Remove build caches and test output in every project"
+depends = ["core:clean", "macos:clean"]
+
+[tasks.rea]
+description = "Run the REA reverse-engineering CLI: mise run rea -- <command>"
+run = "pnpm dlx rea-agents@6.8.0"
+
+# packages/core-swift
+
+[tasks."core:test"]
+description = "Run the Swift core's unit tests"
+dir = "packages/core-swift"
+run = "swift test"
+
+[tasks."core:clean"]
+description = "Remove the Swift core's build cache"
+dir = "packages/core-swift"
+run = "rm -rf .build"
+
+# apps/macos
+
+[tasks."macos:build"]
+description = "Build apps/macos/build/Todo With Me.app"
+dir = "apps/macos"
+run = "scripts/build-app.sh"
+
+[tasks."macos:run"]
+description = "Build and open the macOS app"
+depends = ["macos:build"]
+dir = "apps/macos"
+run = 'open "build/Todo With Me.app"'
+
+[tasks."macos:demo"]
+description = "Build and open the macOS app with sample data in build/demo-data"
+depends = ["macos:build"]
+dir = "apps/macos"
+run = 'open -n "build/Todo With Me.app" --args --data-dir "$PWD/build/demo-data" --seed-demo'
+
+[tasks."macos:self-test"]
+description = "Run the macOS end-to-end test; screenshots go to build/self-test"
+dir = "apps/macos"
+run = "scripts/self-test.sh"
+
+[tasks."macos:clean"]
+description = "Remove the macOS build cache and test output, keeping the built app"
+dir = "apps/macos"
+run = "rm -rf .build build/self-test build/demo-data"

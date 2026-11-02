@@ -1,0 +1,40 @@
+# Todo With Me
+
+A to-do app that recreates the behaviour of Microsoft To Do: My Day and its suggestions, smart lists,
+steps, reminders, repeating tasks and natural-language dates. It keeps everything locally. It is an
+independent project, not affiliated with Microsoft, and contains none of Microsoft's code, images or sounds.
+
+## Repository
+
+```
+apps/macos            Native macOS app
+packages/core-swift   Logic shared by Swift apps: no UI, unit tested
+docs/                 How the original's behaviour was worked out
+mise.toml             Tools and every task
+```
+
+## Start
+
+[mise](https://mise.jdx.dev) supplies the tools and tasks.
+
+```sh
+mise trust && mise install
+mise run macos:run
+```
+
+| Task | What it does |
+| --- | --- |
+| `mise tasks` | Lists every task |
+| `mise run build` | Builds every app |
+| `mise run test` | Runs every unit test suite |
+| `mise run clean` | Removes build caches and test output in every project |
+| `mise run rea -- <command>` | Runs the REA CLI through `pnpm dlx` |
+
+Tasks are named `<project>:<action>`. See each project's README for its own.
+
+## Adding a platform
+
+Put the app in `apps/<platform>`, add its `<platform>:*` tasks to `mise.toml`, and add those to the
+repository-wide `build`, `test` and `clean` tasks. Code shared by several apps goes in `packages/`.
+
+[docs/FINDINGS.md](docs/FINDINGS.md) lists the behaviour a new platform should match.

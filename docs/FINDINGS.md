@@ -1,0 +1,53 @@
+# What was learned from the original
+
+Target: Microsoft To Do for Mac 2.177, the copy in `/Applications`, examined statically with
+[REA](https://github.com/morluto/rea) 6.8.0 and plist/strings tools. The app was never launched and its
+account data was never read. No Microsoft code, images, sounds or string tables were copied. This
+repository records facts about behaviour and is written from scratch.
+
+Recognised limits: REA's disassembly needs Hopper, Ghidra or IDA, none of which is installed, so these
+findings come from metadata rather than function bodies. Where metadata says that something exists but
+not exactly how it works, the behaviour here is a judgement call, marked below.
+
+## Method
+
+| REA command | What it gave |
+| --- | --- |
+| `inspect-native-dispatch-metadata` | Class, property and selector names for the app and `WLCore` |
+| `decode-interface-builder` | Main menu key equivalents and actions, settings screens |
+| `plutil` on `Localizable.strings` | The feature list, as worded in the UI |
+
+## Findings and how they were used
+
+| Evidence | Behaviour here |
+| --- | --- |
+| `WLTask.committedDayDate`, `postponedDayDate` | My Day is a per-task date, so it empties overnight. Removing a task records the day, which stops it being suggested or auto-added again that day |
+| `WLMyDay`, "Auto populate tasks in My Day" | Optional auto-add of tasks due today |
+| `WLSmartList.addedTasksAreImportant`, `dueDateForAddedTasks`, `listForNewTasksWithCore:` | Adding in Important stars, adding in Planned dues today, and smart lists file into the inbox |
+| `WLOverdueBucket`, `WLTodayBucket`, `WLUpcomingBucket`, `WLCatchUpBucket`, `WLRecentlyAddedBucket`, `WLPastTasksBucket` | The suggestion groups |
+| `WLExcludeCommittedTodayTasksFilter`, `WLExcludePostponedTodayTasksFilter`, `WLNoDuplicatedIDsFilter` | Suggestion exclusions |
+| `WLPlannedSmartList.filterActionsWithCore:`, `WLGrouperByPlannedDate`, relative-date strings | Planned's filter and date groups |
+| `WLGrouperByList` | All and Completed group by list |
+| `WLNilTailSortDescriptor` | A missing due date sorts last in both directions |
+| Sort strings | The sort options, including "Added to My Day" |
+| `WLRecurrence` fields, `WLCustomRecurrencePickerView`, `WLDaysOfWeekPickerMac` | Repeat rules and the custom picker |
+| `WLTaskStep.wl_promoteToTaskPermitted` | Promote step to task |
+| `UngroupUseCase`, `WLDuplicateTaskFolderManager` | Ungroup keeps the lists; lists can be duplicated |
+| `WLSearchViewController`, `search_from_*` strings | Results grouped by the field that matched |
+| `WLQuickAddPanel`, `WLBadgeProxy`, `toggleStayInFront:` | Quick add, Dock badge modes, Stay in Front |
+| `WLApplication.nib` connections | Keyboard shortcuts (see `apps/macos/README.md`) |
+| `WLGeneralPreferenceView.nib`, `WLListsPreferenceViewController.nib` | Settings |
+| `add_nlp_task_fre_*`, `settings_general_enable_nlp_datetime_title` | Date recognition in titles |
+
+Judgement calls, where the metadata names a feature but not its exact rule:
+
+- Which bucket wins when a task fits several suggestion groups.
+- Completing a repeating task keeps it completed and creates the next one with its steps unticked.
+- Default on/off for settings, and the placement of the add-task bar at the bottom of the pane.
+- The visual layout comes from class structure and familiarity with the app, not a pixel comparison.
+
+## Left out
+
+Needs a Microsoft account or service: sign-in and sync, sharing, Assigned to me, Flagged email, Planner.
+Not attempted: rich-text notes (plain text here), Spotlight, widgets, Siri, AppleScript, a customisable
+quick-add shortcut.

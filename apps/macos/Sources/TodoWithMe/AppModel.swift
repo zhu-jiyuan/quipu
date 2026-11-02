@@ -1,0 +1,272 @@
+import AppKit
+import Observation
+import SwiftUI
+import TodoCore
+
+/// View state that sits on top of the document: what is selected, searched and focused.
+@Observable
+final class AppModel {
+    let store: TodoStore
+    let dataDirectory: URL
+
+    var selection: Container = .myDay {
+        didSet { if selection != oldValue { selectedTasks = [] ; search = "" } }
+    }
+    var selectedTasks: Set<ID> = []
+    var search = ""
+    var showSuggestions = false
+    var showSidebar = true
+    var stayInFront = false
+
+    /// Bumped by menu commands. Views watch these to move keyboard focus.
+    var focusAddTask = 0
+    var focusSearch = 0
+
+    var renamingList: ID?
+    var renamingGroup: ID?
+
+    /// Updated on day change, so everything date-derived re-renders at midnight.
+    private(set) var currentDay: Day
+
+    init(store: TodoStore, dataDirectory: URL) {
+        self.store = store
+        self.dataDirectory = dataDirectory
+        self.currentDay = store.today
+        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.refreshDay()
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.refreshDay()
+        }
+        cleanOrphanedAttachments()
+    }
+
+    private func refreshDay() { currentDay = store.today }
+
+    var queries: Queries {
+        _ = currentDay
+        return store.queries
+    }
+
+    /// Clicking a sidebar row always shows that list, even if it is already selected behind a search.
+    func open(_ container: Container) {
+        selection = container
+        search = ""
+    }
+
+    var isSearching: Bool {
+        !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The detail pane follows a single selection.
+    var detailTask: TodoTask? {
+        guard selectedTasks.count == 1, let id = selectedTasks.first else { return nil }
+        return store.state.tasks[id]
+    }
+
+    // MARK: Actions that need UI around them
+
+    func title(of container: Container) -> String {
+        switch container {
+        case .myDay: return L("My Day")
+        case .important: return L("Important")
+        case .planned: return L("Planned")
+        case .all: return L("All")
+        case .completed: return L("Completed")
+        case .list(let id): return store.state.lists[id].map(displayTitle) ?? ""
+        }
+    }
+
+    func displayTitle(_ list: TaskList) -> String {
+        list.isInbox ? L("Tasks") : list.title
+    }
+
+    func theme(of container: Container) -> AppTheme {
+        switch container {
+        case .list(let id):
+            return AppTheme.named(store.state.lists[id]?.theme ?? "blue")
+        default:
+            let key = container.smartKey ?? ""
+            return AppTheme.named(store.settings.smartTheme[key] ?? AppTheme.defaultName(forSmartList: key))
+        }
+    }
+
+    func newList(group: ID? = nil) {
+        let id = store.createList(title: L("Untitled list"), group: group)
+        selection = .list(id)
+        renamingList = id
+    }
+
+    func newGroup() {
+        renamingGroup = store.createGroup(name: L("Untitled group"))
+    }
+
+    func toggleCompleted(_ ids: [ID]) {
+        let completing = ids.compactMap { store.state.tasks[$0] }.contains { !$0.isCompleted }
+        store.toggleCompleted(ids)
+        if completing, store.settings.playCompletionSound {
+            NSSound(named: "Glass")?.play()
+        }
+    }
+
+    /// `ids` default to the current selection, which is what menu commands act on.
+    func deleteTasks(_ ids: [ID]? = nil) {
+        let ids = ids ?? Array(selectedTasks)
+        guard !ids.isEmpty else { return }
+        let message: String
+        if ids.count == 1, let task = store.state.tasks[ids[0]] {
+            message = L("“%@” will be permanently deleted.", task.title)
+        } else {
+            message = L("%d tasks will be permanently deleted.", ids.count)
+        }
+        confirm(message, action: ids.count == 1 ? L("Delete task") : L("Delete %d tasks", ids.count)) {
+            self.selectedTasks.subtract(ids)
+            self.store.deleteTasks(ids)
+        }
+    }
+
+    func deleteList(_ id: ID) {
+        guard let list = store.state.lists[id], !list.isInbox else { return }
+        confirm(L("“%@” and all its tasks will be permanently deleted.", list.title), action: L("Delete list")) {
+            if self.selection == .list(id) { self.selection = .myDay }
+            self.store.deleteList(id)
+        }
+    }
+
+    private func confirm(_ message: String, action: String, perform: @escaping () -> Void) {
+        guard store.settings.confirmBeforeDeleting else { return perform() }
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.alertStyle = .warning
+        let delete = alert.addButton(withTitle: action)
+        delete.hasDestructiveAction = true
+        alert.addButton(withTitle: L("Cancel"))
+        if alert.runModal() == .alertFirstButtonReturn { perform() }
+    }
+
+    func createListFromSelection() {
+        let ids = Array(selectedTasks)
+        guard !ids.isEmpty else { return }
+        let title = ids.count == 1 ? (store.state.tasks[ids[0]]?.title ?? L("Untitled list")) : L("Untitled list")
+        if let id = store.createList(fromTasks: ids, title: title) {
+            selection = .list(id)
+        }
+    }
+
+    // MARK: Undo routing
+
+    /// ⌘Z belongs to the text being edited while it has something to undo, and to the document otherwise.
+    func undo() {
+        if let manager = textUndoManager, manager.canUndo { manager.undo() } else { store.undo() }
+    }
+
+    func redo() {
+        if let manager = textUndoManager, manager.canRedo { manager.redo() } else { store.redo() }
+    }
+
+    private var textUndoManager: UndoManager? {
+        (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager
+    }
+
+    /// ⌘⌫ deletes tasks, except inside a text field, where it keeps its usual meaning.
+    func deleteCommand() {
+        if let text = NSApp.keyWindow?.firstResponder as? NSTextView {
+            text.deleteToBeginningOfLine(nil)
+        } else {
+            deleteTasks()
+        }
+    }
+
+    // MARK: Attachments
+
+    func attachmentURL(_ attachment: Attachment) -> URL {
+        attachmentsRoot.appendingPathComponent(attachment.id).appendingPathComponent(attachment.name)
+    }
+
+    private var attachmentsRoot: URL { dataDirectory.appendingPathComponent("attachments") }
+
+    func attach(_ urls: [URL], to taskID: ID) {
+        for url in urls {
+            let id = newID()
+            let folder = attachmentsRoot.appendingPathComponent(id)
+            do {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let destination = folder.appendingPathComponent(url.lastPathComponent)
+                try FileManager.default.copyItem(at: url, to: destination)
+                let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                store.addAttachment(Attachment(id: id, taskID: taskID, name: url.lastPathComponent, size: Int64(size)))
+            } catch {
+                try? FileManager.default.removeItem(at: folder)
+                store.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Files outlive their rows so that undo can restore a deleted attachment; this reclaims them
+    /// at the next launch, once the undo history is gone.
+    private func cleanOrphanedAttachments() {
+        let folders = (try? FileManager.default.contentsOfDirectory(atPath: attachmentsRoot.path)) ?? []
+        for folder in folders where store.state.attachments[folder] == nil {
+            try? FileManager.default.removeItem(at: attachmentsRoot.appendingPathComponent(folder))
+        }
+    }
+
+    // MARK: AppSettings file
+
+    private var settingsURL: URL { dataDirectory.appendingPathComponent("settings.json") }
+
+    func saveSettings() {
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(store.settings).write(to: settingsURL, options: .atomic)
+        } catch {
+            store.lastError = error.localizedDescription
+        }
+    }
+
+    static func loadSettings(from directory: URL) -> AppSettings {
+        let url = directory.appendingPathComponent("settings.json")
+        guard let data = try? Data(contentsOf: url),
+              let settings = try? JSONDecoder().decode(AppSettings.self, from: data) else { return AppSettings() }
+        return settings
+    }
+
+    // MARK: Window
+
+    var mainWindow: NSWindow? {
+        NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }
+    }
+
+    func toggleStayInFront() {
+        stayInFront.toggle()
+        mainWindow?.level = stayInFront ? .floating : .normal
+    }
+
+    func setMinified(_ minified: Bool) {
+        showSidebar = !minified
+        guard let window = mainWindow else { return }
+        var frame = window.frame
+        let size = minified ? NSSize(width: 420, height: 640) : NSSize(width: 1100, height: 720)
+        frame.origin.y += frame.height - size.height
+        frame.size = size
+        window.setFrame(frame, display: true, animate: true)
+    }
+
+    func bringToFront() {
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Print
+
+    func printCurrentList() {
+        let lines = queries.sections(for: selection)
+            .flatMap(\.tasks)
+            .map { ($0.isCompleted ? "☑︎ " : "☐ ") + $0.title }
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 680))
+        view.string = ([title(of: selection), ""] + lines).joined(separator: "\n")
+        view.font = .systemFont(ofSize: 13)
+        NSPrintOperation(view: view).run()
+    }
+}

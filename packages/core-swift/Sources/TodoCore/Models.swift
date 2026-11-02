@@ -1,0 +1,290 @@
+import Foundation
+
+public typealias ID = String
+
+public func newID() -> ID { UUID().uuidString.lowercased() }
+
+/// A calendar day with no time or zone attached ("2026-11-02"), so due dates and
+/// My Day membership do not shift when the machine changes time zone.
+public struct Day: Hashable, Comparable, Codable, Sendable, CustomStringConvertible {
+    public let year: Int
+    public let month: Int
+    public let day: Int
+
+    public init(year: Int, month: Int, day: Int) {
+        self.year = year
+        self.month = month
+        self.day = day
+    }
+
+    public init(_ date: Date, calendar: Calendar = .current) {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        self.init(year: c.year!, month: c.month!, day: c.day!)
+    }
+
+    public init?(string: String) {
+        let parts = string.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        self.init(year: parts[0], month: parts[1], day: parts[2])
+    }
+
+    public var description: String { String(format: "%04d-%02d-%02d", year, month, day) }
+
+    public func date(calendar: Calendar = .current, hour: Int = 0, minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    public func adding(days: Int, calendar: Calendar = .current) -> Day {
+        Day(calendar.date(byAdding: .day, value: days, to: date(calendar: calendar, hour: 12))!, calendar: calendar)
+    }
+
+    public static func < (a: Day, b: Day) -> Bool {
+        (a.year, a.month, a.day) < (b.year, b.month, b.day)
+    }
+
+    /// ISO weekday-independent: 1 = Sunday … 7 = Saturday, matching `Calendar.weekday`.
+    public func weekday(calendar: Calendar = .current) -> Int {
+        calendar.component(.weekday, from: date(calendar: calendar, hour: 12))
+    }
+}
+
+public enum RecurrenceUnit: String, Codable, CaseIterable, Sendable {
+    case day, week, month, year
+}
+
+public struct Recurrence: Hashable, Codable, Sendable {
+    public var unit: RecurrenceUnit
+    public var interval: Int
+    /// Only meaningful for `.week`. 1 = Sunday … 7 = Saturday. Empty means "same weekday as the due date".
+    public var weekdays: Set<Int>
+
+    public init(unit: RecurrenceUnit, interval: Int = 1, weekdays: Set<Int> = []) {
+        self.unit = unit
+        self.interval = max(1, interval)
+        self.weekdays = weekdays
+    }
+
+    public static let daily = Recurrence(unit: .day)
+    public static let weekly = Recurrence(unit: .week)
+    public static let monthly = Recurrence(unit: .month)
+    public static let yearly = Recurrence(unit: .year)
+    public static let weekdaysOnly = Recurrence(unit: .week, weekdays: [2, 3, 4, 5, 6])
+
+    /// The first occurrence strictly after `day`.
+    public func next(after day: Day, calendar: Calendar = .current) -> Day {
+        let base = day.date(calendar: calendar, hour: 12)
+        switch unit {
+        case .day:
+            return day.adding(days: interval, calendar: calendar)
+        case .week:
+            guard !weekdays.isEmpty else { return day.adding(days: 7 * interval, calendar: calendar) }
+            let startOfWeek = calendar.firstWeekday
+            func offset(_ weekday: Int) -> Int { (weekday - startOfWeek + 7) % 7 }
+            let current = offset(day.weekday(calendar: calendar))
+            if let later = weekdays.map(offset).filter({ $0 > current }).min() {
+                return day.adding(days: later - current, calendar: calendar)
+            }
+            let first = weekdays.map(offset).min()!
+            return day.adding(days: 7 * interval - current + first, calendar: calendar)
+        case .month:
+            // Calendar clamps: Jan 31 + 1 month = Feb 28/29.
+            return Day(calendar.date(byAdding: .month, value: interval, to: base)!, calendar: calendar)
+        case .year:
+            return Day(calendar.date(byAdding: .year, value: interval, to: base)!, calendar: calendar)
+        }
+    }
+}
+
+public enum SortType: String, Codable, CaseIterable, Sendable {
+    case manual, importance, dueDate, myDay, alphabetical, creationDate
+
+    /// Direction applied when the user first picks this sort.
+    public var defaultAscending: Bool {
+        switch self {
+        case .importance, .creationDate: return false
+        default: return true
+        }
+    }
+}
+
+public struct SortOrder: Hashable, Codable, Sendable {
+    public var type: SortType
+    public var ascending: Bool
+
+    public init(type: SortType = .manual, ascending: Bool = true) {
+        self.type = type
+        self.ascending = ascending
+    }
+}
+
+public struct ListGroup: Identifiable, Hashable, Codable, Sendable {
+    public var id: ID
+    public var name: String
+    public var position: Double
+    public var isExpanded: Bool
+
+    public init(id: ID = newID(), name: String, position: Double, isExpanded: Bool = true) {
+        self.id = id
+        self.name = name
+        self.position = position
+        self.isExpanded = isExpanded
+    }
+}
+
+public struct TaskList: Identifiable, Hashable, Codable, Sendable {
+    public var id: ID
+    public var title: String
+    public var groupID: ID?
+    public var position: Double
+    public var isInbox: Bool
+    public var theme: String
+    public var sort: SortOrder
+    public var showCompleted: Bool
+    public var createdAt: Date
+
+    public init(
+        id: ID = newID(),
+        title: String,
+        groupID: ID? = nil,
+        position: Double = 0,
+        isInbox: Bool = false,
+        theme: String = "blue",
+        sort: SortOrder = SortOrder(),
+        showCompleted: Bool = true,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.groupID = groupID
+        self.position = position
+        self.isInbox = isInbox
+        self.theme = theme
+        self.sort = sort
+        self.showCompleted = showCompleted
+        self.createdAt = createdAt
+    }
+}
+
+public struct TodoTask: Identifiable, Hashable, Codable, Sendable {
+    public var id: ID
+    public var listID: ID
+    public var title: String
+    public var note: String
+    public var isImportant: Bool
+    public var completedAt: Date?
+    public var dueDay: Day?
+    public var reminderAt: Date?
+    public var recurrence: Recurrence?
+    /// The day this task was added to My Day. Only counts as "in My Day" when it equals today.
+    public var committedDay: Day?
+    public var committedOrder: Double
+    /// The day the user explicitly removed this task from My Day. Stops auto-populate and suggestions for that day.
+    public var postponedDay: Day?
+    public var categories: [String]
+    public var position: Double
+    public var createdAt: Date
+
+    public var isCompleted: Bool { completedAt != nil }
+
+    public init(
+        id: ID = newID(),
+        listID: ID,
+        title: String,
+        note: String = "",
+        isImportant: Bool = false,
+        completedAt: Date? = nil,
+        dueDay: Day? = nil,
+        reminderAt: Date? = nil,
+        recurrence: Recurrence? = nil,
+        committedDay: Day? = nil,
+        committedOrder: Double = 0,
+        postponedDay: Day? = nil,
+        categories: [String] = [],
+        position: Double = 0,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.listID = listID
+        self.title = title
+        self.note = note
+        self.isImportant = isImportant
+        self.completedAt = completedAt
+        self.dueDay = dueDay
+        self.reminderAt = reminderAt
+        self.recurrence = recurrence
+        self.committedDay = committedDay
+        self.committedOrder = committedOrder
+        self.postponedDay = postponedDay
+        self.categories = categories
+        self.position = position
+        self.createdAt = createdAt
+    }
+}
+
+public struct TaskStep: Identifiable, Hashable, Codable, Sendable {
+    public var id: ID
+    public var taskID: ID
+    public var title: String
+    public var isCompleted: Bool
+    public var position: Double
+
+    public init(id: ID = newID(), taskID: ID, title: String, isCompleted: Bool = false, position: Double = 0) {
+        self.id = id
+        self.taskID = taskID
+        self.title = title
+        self.isCompleted = isCompleted
+        self.position = position
+    }
+}
+
+public struct Attachment: Identifiable, Hashable, Codable, Sendable {
+    public var id: ID
+    public var taskID: ID
+    public var name: String
+    public var size: Int64
+    public var addedAt: Date
+
+    public init(id: ID = newID(), taskID: ID, name: String, size: Int64, addedAt: Date = Date()) {
+        self.id = id
+        self.taskID = taskID
+        self.name = name
+        self.size = size
+        self.addedAt = addedAt
+    }
+}
+
+/// The whole document. Plain value types, so an undo entry is a cheap copy-on-write snapshot
+/// and persistence is a diff between two snapshots.
+public struct TodoState: Equatable, Sendable {
+    public var groups: [ID: ListGroup] = [:]
+    public var lists: [ID: TaskList] = [:]
+    public var tasks: [ID: TodoTask] = [:]
+    public var steps: [ID: TaskStep] = [:]
+    public var attachments: [ID: Attachment] = [:]
+
+    public init() {}
+
+    public var inbox: TaskList? { lists.values.first(where: \.isInbox) }
+
+    public func steps(of taskID: ID) -> [TaskStep] {
+        steps.values.filter { $0.taskID == taskID }.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+    }
+
+    public func attachments(of taskID: ID) -> [Attachment] {
+        attachments.values.filter { $0.taskID == taskID }.sorted { ($0.addedAt, $0.id) < ($1.addedAt, $1.id) }
+    }
+
+    public func tasks(inList listID: ID) -> [TodoTask] {
+        tasks.values.filter { $0.listID == listID }
+    }
+
+    public func lists(inGroup groupID: ID?) -> [TaskList] {
+        lists.values
+            .filter { !$0.isInbox && $0.groupID == groupID }
+            .sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+    }
+
+    public var sortedGroups: [ListGroup] {
+        groups.values.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+    }
+}

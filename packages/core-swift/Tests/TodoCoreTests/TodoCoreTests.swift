@@ -1,0 +1,431 @@
+import Foundation
+import Testing
+@testable import TodoCore
+
+private let utc: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    calendar.firstWeekday = 2  // Monday
+    return calendar
+}()
+
+/// Monday 2026-11-02, 10:00 UTC.
+private let monday = utc.date(from: DateComponents(year: 2026, month: 11, day: 2, hour: 10))!
+private let today = Day(year: 2026, month: 11, day: 2)
+
+private func makeStore(_ database: Database? = nil, settings: AppSettings = AppSettings()) throws -> TodoStore {
+    try TodoStore(database: database, settings: settings, now: { monday }, calendar: utc)
+}
+
+private func parse(_ text: String) -> ParsedTitle {
+    DateParser(now: monday, calendar: utc).parse(text)
+}
+
+@Suite struct DateParserTests {
+    @Test func englishWeekdayAndTime() {
+        let r = parse("Submit report by Friday 3pm")
+        #expect(r.title == "Submit report")
+        #expect(r.dueDay == Day(year: 2026, month: 11, day: 6))
+        #expect(r.reminderAt == Day(year: 2026, month: 11, day: 6).date(calendar: utc, hour: 15))
+    }
+
+    @Test func englishTrailingTimeAndCategory() {
+        let r = parse("File expenses at 6pm tomorrow #work")
+        #expect(r.title == "File expenses")
+        #expect(r.dueDay == Day(year: 2026, month: 11, day: 3))
+        #expect(r.reminderAt == Day(year: 2026, month: 11, day: 3).date(calendar: utc, hour: 18))
+        #expect(r.categories == ["work"])
+    }
+
+    @Test func chineseDayAndPeriod() {
+        let r = parse("周五下午3点半交报告")
+        #expect(r.title == "交报告")
+        #expect(r.dueDay == Day(year: 2026, month: 11, day: 6))
+        #expect(r.reminderAt == Day(year: 2026, month: 11, day: 6).date(calendar: utc, hour: 15, minute: 30))
+    }
+
+    @Test func chineseRelativeDays() {
+        #expect(parse("明天买菜").dueDay == Day(year: 2026, month: 11, day: 3))
+        #expect(parse("明天买菜").title == "买菜")
+        #expect(parse("后天开会").dueDay == Day(year: 2026, month: 11, day: 4))
+        #expect(parse("大后天开会").dueDay == Day(year: 2026, month: 11, day: 5))
+        #expect(parse("下周三开会").dueDay == Day(year: 2026, month: 11, day: 11))
+        #expect(parse("今晚跑步").reminderAt == today.date(calendar: utc, hour: 20))
+        #expect(parse("今晚跑步").title == "跑步")
+    }
+
+    @Test func chineseMonthDay() {
+        #expect(parse("12月25日 买礼物").dueDay == Day(year: 2026, month: 12, day: 25))
+        // Already passed this year, so it means next year.
+        #expect(parse("1月3号 体检").dueDay == Day(year: 2027, month: 1, day: 3))
+    }
+
+    @Test func recurrence() {
+        #expect(parse("Standup every weekday").recurrence == .weekdaysOnly)
+        #expect(parse("Standup every weekday").dueDay == today)
+        #expect(parse("每周五 写周报").recurrence == Recurrence(unit: .week, weekdays: [6]))
+        #expect(parse("每天 吃药").recurrence == .daily)
+        #expect(parse("Water plants every 3 days").recurrence == Recurrence(unit: .day, interval: 3))
+    }
+
+    @Test func leavesOrdinaryWordsAlone() {
+        for text in ["Read today's paper", "Sat with John", "Buy 3 apples", "Marching band", "Call mon ami"] {
+            let r = parse(text)
+            #expect(r.title == text, "title changed for: \(text)")
+            #expect(!r.hasDetails, "false positive for: \(text)")
+        }
+    }
+
+    @Test func titleOfOnlyDateWordsStaysATitle() {
+        let r = parse("tomorrow")
+        #expect(r.title == "tomorrow")
+        #expect(r.dueDay == nil)
+    }
+
+    @Test func timeAlreadyPassedMeansTomorrow() {
+        #expect(parse("Call 9am").dueDay == Day(year: 2026, month: 11, day: 3))
+        #expect(parse("Call 11am").dueDay == today)
+    }
+
+    @Test func impossibleDateIsNotADate() {
+        let r = parse("Feb 30 party")
+        #expect(r.dueDay == nil)
+    }
+}
+
+@Suite struct RecurrenceTests {
+    @Test func monthlyClampsToMonthEnd() {
+        let next = Recurrence.monthly.next(after: Day(year: 2027, month: 1, day: 31), calendar: utc)
+        #expect(next == Day(year: 2027, month: 2, day: 28))
+    }
+
+    @Test func weekdaysSkipTheWeekend() {
+        let friday = Day(year: 2026, month: 11, day: 6)
+        #expect(Recurrence.weekdaysOnly.next(after: friday, calendar: utc) == Day(year: 2026, month: 11, day: 9))
+    }
+
+    @Test func everyOtherWeekOnOneWeekday() {
+        let rule = Recurrence(unit: .week, interval: 2, weekdays: [2])  // Mondays
+        #expect(rule.next(after: today, calendar: utc) == Day(year: 2026, month: 11, day: 16))
+    }
+
+    @Test func severalWeekdaysInOneWeek() {
+        let rule = Recurrence(unit: .week, weekdays: [2, 4])  // Mon, Wed
+        #expect(rule.next(after: today, calendar: utc) == Day(year: 2026, month: 11, day: 4))
+    }
+}
+
+@Suite struct StoreTests {
+    @Test func containerShapesTheNewTask() throws {
+        let store = try makeStore()
+        let day = store.addTask(title: "a", to: .myDay)!
+        let star = store.addTask(title: "b", to: .important)!
+        let plan = store.addTask(title: "c", to: .planned)!
+        #expect(store.state.tasks[day]?.committedDay == today)
+        #expect(store.state.tasks[star]?.isImportant == true)
+        #expect(store.state.tasks[plan]?.dueDay == today)
+        #expect(Set(store.state.tasks.values.map(\.listID)) == [store.state.inbox!.id])
+        #expect(store.addTask(title: "d", to: .completed) == nil)
+        #expect(store.addTask(title: "   ", to: .all) == nil)
+    }
+
+    @Test func myDayEndsWithTheDay() throws {
+        var now = monday
+        let store = try TodoStore(now: { now }, calendar: utc)
+        let id = store.addTask(title: "a", to: .myDay)!
+        #expect(store.queries.count(.myDay) == 1)
+        now = utc.date(byAdding: .day, value: 1, to: monday)!
+        #expect(store.queries.count(.myDay) == 0)
+        let yesterday = store.queries.suggestions().first { $0.kind == .yesterday }
+        #expect(yesterday?.tasks.map(\.id) == [id])
+    }
+
+    @Test func removingFromMyDayStopsAutoPopulateForToday() throws {
+        var settings = AppSettings()
+        settings.autoPopulateMyDay = true
+        let store = try makeStore(settings: settings)
+        let id = store.addTask(title: "a", to: .planned)!
+        #expect(store.queries.count(.myDay) == 1)
+        store.toggleMyDay([id])
+        #expect(store.queries.count(.myDay) == 0)
+        #expect(store.queries.suggestions().allSatisfy { !$0.tasks.map(\.id).contains(id) })
+    }
+
+    @Test func completingARepeatingTaskSpawnsTheNext() throws {
+        let store = try makeStore()
+        let id = store.addTask(title: "Standup every weekday 9am", to: .all)!
+        store.addStep(title: "notes", task: id)
+        store.toggleStep(store.state.steps(of: id)[0].id)
+        store.toggleCompleted([id])
+
+        #expect(store.state.tasks[id]?.isCompleted == true)
+        let next = try #require(store.state.tasks.values.first { !$0.isCompleted })
+        #expect(next.id != id)
+        #expect(next.recurrence == .weekdaysOnly)
+        #expect(next.dueDay == Day(year: 2026, month: 11, day: 4))
+        #expect(next.reminderAt == Day(year: 2026, month: 11, day: 4).date(calendar: utc, hour: 9))
+        #expect(store.state.steps(of: next.id).map(\.isCompleted) == [false])
+        #expect(store.state.steps(of: id).map(\.isCompleted) == [true])
+
+        store.undo()
+        #expect(store.state.tasks.count == 1)
+        #expect(store.state.tasks[id]?.isCompleted == false)
+    }
+
+    @Test func mixedSelectionCompletesTogetherWithoutRespawning() throws {
+        let store = try makeStore()
+        let plain = store.addTask(title: "plain", to: .all)!
+        let rep = store.addTask(title: "rep every day", to: .all)!
+        store.toggleCompleted([rep])
+        #expect(store.state.tasks.count == 3)
+        store.toggleCompleted([plain, rep])  // rep is already done: must not spawn again
+        #expect(store.state.tasks.count == 3)
+        #expect(store.state.tasks[plain]?.isCompleted == true)
+    }
+
+    @Test func undoRedoCoversDeleteListWithChildren() throws {
+        let store = try makeStore()
+        let list = store.createList(title: "Work")
+        let task = store.addTask(title: "t", to: .list(list))!
+        store.addStep(title: "s", task: task)
+        store.deleteList(list)
+        #expect(store.state.lists[list] == nil && store.state.tasks.isEmpty && store.state.steps.isEmpty)
+        store.undo()
+        #expect(store.state.tasks[task] != nil && store.state.steps.count == 1)
+        store.redo()
+        #expect(store.state.tasks.isEmpty)
+    }
+
+    @Test func noteTypingIsOneUndoStep() throws {
+        let store = try makeStore()
+        let id = store.addTask(title: "t", to: .all)!
+        for text in ["h", "he", "hel"] { store.setNote(text, task: id) }
+        store.undo()
+        #expect(store.state.tasks[id]?.note == "")
+        #expect(store.state.tasks[id] != nil)
+    }
+
+    @Test func inboxCannotBeDeletedOrRenamed() throws {
+        let store = try makeStore()
+        let inbox = store.state.inbox!.id
+        store.deleteList(inbox)
+        store.renameList(inbox, to: "x")
+        #expect(store.state.lists[inbox]?.title == "Tasks")
+    }
+
+    @Test func uniqueTitlesAndUngroupKeepsLists() throws {
+        let store = try makeStore()
+        let a = store.createList(title: "Untitled list")
+        let b = store.createList(title: "Untitled list")
+        #expect(store.state.lists[b]?.title == "Untitled list (1)")
+        let group = store.createGroup(name: "G")
+        store.moveList(a, toGroup: group)
+        store.ungroup(group)
+        #expect(store.state.groups.isEmpty)
+        #expect(store.state.lists[a]?.groupID == nil)
+    }
+
+    @Test func reorderPlacesRowsBetweenNeighbours() throws {
+        var settings = AppSettings()
+        settings.addNewTasksOnTop = false
+        let store = try makeStore(settings: settings)
+        let list = store.createList(title: "L")
+        let ids = ["a", "b", "c", "d"].map { store.addTask(title: $0, to: .list(list))! }
+        func order() -> [String] {
+            store.queries.sections(for: .list(list))[0].tasks.map(\.title)
+        }
+        #expect(order() == ["a", "b", "c", "d"])
+        store.reorderTasks(visible: ids, moving: [3], to: 1, in: .list(list))
+        #expect(order() == ["a", "d", "b", "c"])
+        store.reorderTasks(visible: store.queries.sections(for: .list(list))[0].tasks.map(\.id), moving: [0], to: 4, in: .list(list))
+        #expect(order() == ["d", "b", "c", "a"])
+        store.reorderTasks(visible: store.queries.sections(for: .list(list))[0].tasks.map(\.id), moving: [1, 2], to: 0, in: .list(list))
+        #expect(order() == ["b", "c", "d", "a"])
+    }
+
+    @Test func promoteStepMovesItToTheList() throws {
+        let store = try makeStore()
+        let id = store.addTask(title: "t", to: .all)!
+        let step = store.addStep(title: "child", task: id)!
+        let promoted = store.promoteStep(step)!
+        #expect(store.state.steps.isEmpty)
+        #expect(store.state.tasks[promoted]?.title == "child")
+        #expect(store.state.tasks[promoted]?.listID == store.state.tasks[id]?.listID)
+    }
+}
+
+@Suite struct QueryTests {
+    @Test func sortKeepsMissingDueDatesLastBothWays() throws {
+        let store = try makeStore()
+        let list = store.createList(title: "L")
+        let none = store.addTask(title: "none", to: .list(list))!
+        let later = store.addTask(title: "later", to: .list(list))!
+        let soon = store.addTask(title: "soon", to: .list(list))!
+        store.setDueDay(today.adding(days: 9, calendar: utc), tasks: [later])
+        store.setDueDay(today.adding(days: 1, calendar: utc), tasks: [soon])
+        store.setSort(SortOrder(type: .dueDate, ascending: true), for: .list(list))
+        #expect(store.queries.sections(for: .list(list))[0].tasks.map(\.id) == [soon, later, none])
+        store.setSort(SortOrder(type: .dueDate, ascending: false), for: .list(list))
+        #expect(store.queries.sections(for: .list(list))[0].tasks.map(\.id) == [later, soon, none])
+    }
+
+    @Test func plannedBuckets() throws {
+        let store = try makeStore()
+        let offsets: [(Int, SectionKind)] = [(-2, .earlier), (0, .today), (1, .tomorrow), (3, .thisWeek), (30, .later)]
+        for (offset, _) in offsets {
+            let id = store.addTask(title: "\(offset)", to: .all)!
+            store.setDueDay(today.adding(days: offset, calendar: utc), tasks: [id])
+        }
+        let sections = store.queries.sections(for: .planned)
+        #expect(sections.map(\.kind) == offsets.map(\.1))
+        store.settings.plannedFilter = .overdue
+        #expect(store.queries.sections(for: .planned).map(\.kind) == [.earlier])
+    }
+
+    @Test func reminderAloneCountsAsPlanned() throws {
+        let store = try makeStore()
+        let id = store.addTask(title: "t", to: .all)!
+        store.setReminder(today.adding(days: 1, calendar: utc).date(calendar: utc, hour: 9), task: id)
+        #expect(store.queries.sections(for: .planned).map(\.kind) == [.tomorrow])
+    }
+
+    @Test func allGroupsByListInSidebarOrderAndExcludesCompleted() throws {
+        let store = try makeStore()
+        let first = store.createList(title: "First")
+        let second = store.createList(title: "Second")
+        store.addTask(title: "b", to: .list(second))
+        let done = store.addTask(title: "a", to: .list(first))!
+        store.addTask(title: "inbox", to: .all)
+        store.toggleCompleted([done])
+        #expect(store.queries.sections(for: .all).map(\.kind) == [.list(store.state.inbox!.id), .list(second)])
+        #expect(store.queries.sections(for: .completed).map(\.kind) == [.list(first)])
+    }
+
+    @Test func searchReportsWhichFieldMatched() throws {
+        let store = try makeStore()
+        let title = store.addTask(title: "Café run", to: .all)!
+        let step = store.addTask(title: "x", to: .all)!
+        store.addStep(title: "cafe beans", task: step)
+        let note = store.addTask(title: "y", to: .all)!
+        store.setNote("meet at the CAFE", task: note)
+        let category = store.addTask(title: "z #cafe", to: .all)!
+        let sections = store.queries.search("cafe")
+        #expect(sections.map(\.kind) == [.hitTasks, .hitSteps, .hitNotes, .hitCategories])
+        #expect(sections.map { $0.tasks[0].id } == [title, step, note, category])
+        #expect(store.queries.search("  ").isEmpty)
+    }
+
+    @Test func suggestionsDoNotRepeatATask() throws {
+        let store = try makeStore()
+        let ids = (0..<4).map { store.addTask(title: "t\($0)", to: .all)! }
+        store.setDueDay(today, tasks: [ids[0]])
+        store.setDueDay(today.adding(days: -3, calendar: utc), tasks: [ids[1]])
+        store.setDueDay(today.adding(days: 2, calendar: utc), tasks: [ids[2]])
+        store.toggleMyDay([ids[3]])
+        let sections = store.queries.suggestions()
+        #expect(sections.map(\.kind) == [.today, .earlier, .upcoming])
+        let shown = sections.flatMap { $0.tasks.map(\.id) }
+        #expect(Set(shown).count == shown.count)
+        #expect(!shown.contains(ids[3]))
+    }
+
+    @Test func badgeModes() throws {
+        var settings = AppSettings()
+        settings.badge = .dueAndOverdue
+        let store = try makeStore(settings: settings)
+        let due = store.addTask(title: "a", to: .all)!
+        store.setDueDay(today.adding(days: -1, calendar: utc), tasks: [due])
+        store.addTask(title: "b", to: .myDay)
+        #expect(store.queries.badgeCount == 1)
+        store.settings.badge = .myDay
+        #expect(store.queries.badgeCount == 1)
+        store.settings.badge = .never
+        #expect(store.queries.badgeCount == 0)
+    }
+
+    @Test func smartListVisibility() throws {
+        var settings = AppSettings()
+        settings.hideEmptySmartLists = true
+        let store = try makeStore(settings: settings)
+        #expect(!store.queries.isVisible(.important))
+        #expect(store.queries.isVisible(.myDay))
+        store.addTask(title: "x", to: .important)
+        #expect(store.queries.isVisible(.important))
+        #expect(!store.queries.isVisible(.completed))
+    }
+}
+
+/// A class so that `deinit` can remove each test's database, which `TMPDIR` would otherwise keep.
+@Suite final class PersistenceTests {
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+    init() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func tempDatabasePath() -> String {
+        directory.appendingPathComponent("todo.sqlite").path
+    }
+
+    @Test func everyFieldSurvivesAReopen() throws {
+        let path = tempDatabasePath()
+        var expected: TodoState
+        do {
+            let store = try makeStore(try Database(path: path))
+            let group = store.createGroup(name: "G")
+            let list = store.createList(title: "L", group: group)
+            let id = store.addTask(title: "Standup every weekday 9am #work", to: .list(list))!
+            store.setNote("多行\n笔记", task: id)
+            store.toggleImportant([id])
+            store.toggleMyDay([id])
+            store.addStep(title: "步骤", task: id)
+            store.addAttachment(Attachment(taskID: id, name: "a.pdf", size: 12, addedAt: monday))
+            store.setSort(SortOrder(type: .alphabetical, ascending: false), for: .list(list))
+            store.setTheme("teal", for: .list(list))
+            expected = store.state
+        }
+        let reopened = try makeStore(try Database(path: path))
+        #expect(reopened.state == expected)
+    }
+
+    @Test func updatingAParentKeepsItsChildren() throws {
+        let path = tempDatabasePath()
+        do {
+            let store = try makeStore(try Database(path: path))
+            let list = store.createList(title: "L")
+            let id = store.addTask(title: "t", to: .list(list))!
+            store.addStep(title: "s", task: id)
+            store.renameList(list, to: "L2")
+            store.setTitle("t2", task: id)
+        }
+        let reopened = try makeStore(try Database(path: path))
+        #expect(reopened.state.tasks.count == 1)
+        #expect(reopened.state.steps.count == 1)
+    }
+
+    @Test func undoOfADeleteIsWrittenThrough() throws {
+        let path = tempDatabasePath()
+        let store = try makeStore(try Database(path: path))
+        let list = store.createList(title: "L")
+        let id = store.addTask(title: "t", to: .list(list))!
+        store.addStep(title: "s", task: id)
+        store.deleteList(list)
+        #expect(try Database(path: path).load().tasks.isEmpty)
+        store.undo()
+        let loaded = try Database(path: path).load()
+        #expect(loaded.tasks[id] != nil)
+        #expect(loaded.steps.count == 1)
+    }
+
+    @Test func settingsFromAnOlderVersionKeepDefaults() throws {
+        let data = Data(#"{"playCompletionSound": false, "somethingRemoved": 1}"#.utf8)
+        let settings = try JSONDecoder().decode(AppSettings.self, from: data)
+        #expect(settings.playCompletionSound == false)
+        #expect(settings.addNewTasksOnTop == true)
+        #expect(settings.hiddenSmartLists == ["completed"])
+    }
+}

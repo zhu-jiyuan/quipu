@@ -1,0 +1,480 @@
+import AppKit
+import SwiftUI
+import TodoCore
+
+#if DEBUG
+
+/// End-to-end test that runs inside a debug build: `TodoWithMe --self-test OUTDIR --data-dir EMPTYDIR`.
+///
+/// It posts real mouse and key events to the app's own window and finds controls through `testID`, so it
+/// exercises hit testing, focus and menus without needing any system permission. Screenshots go to
+/// OUTDIR, one line per check goes to stdout, and the exit code is the number of failed checks.
+@MainActor
+final class SelfTest {
+    private let model: AppModel
+    private let output: URL
+    private let quickAdd: QuickAddController
+    private var failures = 0
+    private var store: TodoStore { model.store }
+    private var window: NSWindow { model.mainWindow! }
+
+    init(model: AppModel, output: URL, quickAdd: QuickAddController) {
+        self.model = model
+        self.output = output
+        self.quickAdd = quickAdd
+    }
+
+    static func runIfRequested(model: AppModel, quickAdd: QuickAddController) {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--self-test"), index + 1 < arguments.count else { return }
+        let output = URL(fileURLWithPath: arguments[index + 1], isDirectory: true)
+        let test = SelfTest(model: model, output: output, quickAdd: quickAdd)
+        Task { @MainActor in
+            await test.run()
+            print("SELFTEST finished, failures=\(test.failures)")
+            fflush(stdout)
+            exit(Int32(test.failures))
+        }
+    }
+
+    // MARK: Scenario
+
+    private func run() async {
+        try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        await pause(1.5)
+        window.setContentSize(NSSize(width: 1180, height: 760))
+        store.settings.confirmBeforeDeleting = false
+        store.settings.playCompletionSound = false
+        await pause()
+        // List clicks and menu state depend on this, so a failure here explains the failures after it.
+        let frontmost = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
+        check("app is active with a key window (frontmost: \(frontmost))", NSApp.isActive && window.isKeyWindow)
+
+        check("starts on My Day", text("pane-title") == L("My Day"))
+        shortcutsAreUnique()
+        await addingTasks()
+        await completingAndStarring()
+        await detailPane()
+        await navigation()
+        await undoAndRedo()
+        await lists()
+        await search()
+        await suggestions()
+        await keyboard()
+        await quickAddPanel()
+        await sidebarClearsSearch()
+        await persistence()
+        await appearance()
+    }
+
+    private func addingTasks() async {
+        await click("add-task-field")
+        await type("Buy milk")
+        await pressReturn()
+        let milk = task(titled: "Buy milk")
+        check("typed task is created", milk != nil)
+        check("task added in My Day joins My Day", milk?.committedDay == store.today)
+        check("add field clears after submit", text("add-task-field")?.isEmpty ?? false)
+
+        await type("周五下午3点交报告 #work")
+        await pressReturn()
+        let report = task(titled: "交报告")
+        check("Chinese date is parsed from the title", report?.reminderAt != nil && report?.dueDay != nil)
+        check("#tag becomes a category", report?.categories == ["work"])
+
+        await type("Water plants every 3 days")
+        await pressReturn()
+        check("recurrence is parsed from the title", task(titled: "Water plants")?.recurrence == Recurrence(unit: .day, interval: 3))
+        await snapshot("01-my-day")
+    }
+
+    private func completingAndStarring() async {
+        await click("complete-Buy milk")
+        check("clicking the circle completes the task", task(titled: "Buy milk")?.isCompleted == true)
+        check("clicking the circle does not select the row", model.selectedTasks.isEmpty)
+        await click("complete-Buy milk")
+        check("clicking again reopens it", task(titled: "Buy milk")?.isCompleted == false)
+        await click("star-Buy milk")
+        check("clicking the star marks it important", task(titled: "Buy milk")?.isImportant == true)
+    }
+
+    private func detailPane() async {
+        await click("task-title-Buy milk")
+        check("clicking a row opens the detail pane", exists("detail-pane"))
+        guard let id = task(titled: "Buy milk")?.id else { return }
+
+        await click("add-step-field")
+        await type("Oat milk")
+        await pressReturn()
+        await type("Whole milk")
+        await pressReturn()
+        check("Return adds a step and keeps focus for the next", store.state.steps(of: id).map(\.title) == ["Oat milk", "Whole milk"])
+
+        await click("step-complete-Oat milk")
+        check("step can be completed", store.state.steps(of: id).first?.isCompleted == true)
+
+        await click("detail-note")
+        await type("From the corner shop")
+        check("note saves while typing", store.state.tasks[id]?.note == "From the corner shop")
+
+        await click("detail-myday-remove")
+        check("detail pane removes from My Day", store.state.tasks[id]?.committedDay == nil)
+        // The row left My Day, so the selection stays but its row is gone. Bring it back through the model.
+        store.toggleMyDay([id])
+        model.selectedTasks = [id]
+        await pause()
+
+        store.setDueDay(store.today, tasks: [id])
+        store.setRecurrence(.weekly, task: id)
+        await pause()
+        check("due date shows in the pane", text("detail-due") != nil || exists("detail-due"))
+        await snapshot("02-detail")
+
+        await click("detail-title")
+        selectAllInField()
+        await type("Buy oat milk")
+        await pressReturn()
+        check("title edit commits on Return", store.state.tasks[id]?.title == "Buy oat milk")
+
+        await click("detail-hide")
+        check("hide button closes the detail pane", !exists("detail-pane"))
+    }
+
+    private func navigation() async {
+        await click("sidebar-planned")
+        check("sidebar selects Planned", model.selection == .planned && text("pane-title") == L("Planned"))
+        check("Planned shows a Today section", exists("section-\(L("Today"))"))
+        await snapshot("03-planned")
+
+        await click("sidebar-all")
+        check("sidebar selects All", model.selection == .all)
+        await snapshot("04-all")
+
+        await click("sidebar-important")
+        check("sidebar selects Important", model.selection == .important)
+        await type("")
+        await click("add-task-field")
+        await type("Starred from here")
+        await pressReturn()
+        check("task added in Important is starred", task(titled: "Starred from here")?.isImportant == true)
+        await snapshot("05-important")
+    }
+
+    private func undoAndRedo() async {
+        let count = store.state.tasks.count
+        // Focus sits in an emptied text field, whose own undo must not swallow document undo for ever.
+        window.makeFirstResponder(nil)
+        await pause()
+        await menuKey("z")
+        check("⌘Z undoes the last add", store.state.tasks.count == count - 1)
+        await menuKey("z", [.command, .shift])
+        check("⌘⇧Z redoes it", store.state.tasks.count == count)
+    }
+
+    private func lists() async {
+        await click("new-list")
+        check("New list opens rename", exists("rename-field"))
+        await type("Reading")
+        await pressReturn()
+        let list = store.state.lists.values.first { $0.title == "Reading" }
+        check("new list takes the typed name", list != nil)
+        check("new list is selected", list.map { model.selection == .list($0.id) } ?? false)
+
+        await click("add-task-field")
+        await type("Read a novel")
+        await pressReturn()
+        check("task lands in the selected list", task(titled: "Read a novel")?.listID == list?.id)
+
+        await click("complete-Read a novel")
+        check("completed section appears", exists("section-\(L("Completed"))"))
+        await click("section-\(L("Completed"))")
+        check("completed section collapses", !exists("task-title-Read a novel"))
+        await click("section-\(L("Completed"))")
+        check("completed section expands", exists("task-title-Read a novel"))
+        await snapshot("06-list")
+
+        // Back to a clean list for the rest of the run.
+        await click("complete-Read a novel")
+
+        await click("new-group")
+        check("New group opens rename", exists("rename-field"))
+        await type("Hobbies")
+        await pressReturn()
+        check("group takes the typed name", store.state.groups.values.contains { $0.name == "Hobbies" })
+    }
+
+    private func search() async {
+        await menuKey("f")
+        await type("novel")
+        check("search finds across lists", exists("task-title-Read a novel"))
+        await snapshot("07-search")
+        model.search = ""
+        await pause()
+        check("clearing search restores the list", exists("pane-title"))
+    }
+
+    private func suggestions() async {
+        await click("sidebar-myDay")
+        check("no row selected on My Day", model.selectedTasks.isEmpty)
+        await click("toggle-suggestions")
+        check("suggestions pane opens", exists("suggestions-pane"))
+        await snapshot("08-suggestions")
+        guard let suggestion = model.queries.suggestions().first?.tasks.first else {
+            check("demo data offers a suggestion", false)
+            return
+        }
+        await click("suggest-add-\(suggestion.title)")
+        check("+ moves the suggestion into My Day", store.state.tasks[suggestion.id]?.committedDay == store.today)
+        await click("toggle-suggestions")
+        check("suggestions pane closes", !exists("suggestions-pane"))
+    }
+
+    private func keyboard() async {
+        await click("task-title-Buy oat milk")
+        guard let id = task(titled: "Buy oat milk")?.id else {
+            check("task to drive by keyboard exists", false)
+            return
+        }
+        let wasImportant = store.state.tasks[id]?.isImportant ?? false
+        await menuKey("i", [.command, .shift])
+        check("⌘⇧I toggles importance", store.state.tasks[id]?.isImportant == !wasImportant)
+        await menuKey("d")
+        check("⌘D toggles completion", store.state.tasks[id]?.isCompleted == true)
+        check("completing a repeating task spawns the next", store.state.tasks.values.contains {
+            $0.title == "Buy oat milk" && !$0.isCompleted && $0.id != id
+        })
+        await menuKey("n")
+        await type("From menu")
+        await pressReturn()
+        check("⌘N focuses the add field", task(titled: "From menu") != nil)
+    }
+
+    private func quickAddPanel() async {
+        quickAdd.show()
+        await pause(0.5)
+        check("quick add panel opens", quickAdd.isVisible)
+        guard let panel = quickAdd.panelWindow, let editor = panel.firstResponder as? NSTextView else {
+            check("quick add field has focus", false)
+            quickAdd.close()
+            return
+        }
+        editor.insertText("Quick thought", replacementRange: editor.selectedRange())
+        await pause()
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await pause()
+        check("Return files the task in the inbox", task(titled: "Quick thought")?.listID == store.state.inbox?.id)
+        check("quick add panel closes", !quickAdd.isVisible)
+    }
+
+    private func sidebarClearsSearch() async {
+        window.makeKeyAndOrderFront(nil)
+        await pause()
+        model.search = "milk"
+        await pause()
+        await click("sidebar-\(model.selection.smartKey ?? "myDay")")
+        check("clicking the current list ends a search", !model.isSearching)
+    }
+
+    private func persistence() async {
+        // Reads the file through a second connection, so this proves it reached disk.
+        let path = model.dataDirectory.appendingPathComponent("todo.sqlite").path
+        let onDisk = try? Database(path: path).load()
+        check("database on disk matches memory", onDisk == store.state)
+    }
+
+    private func appearance() async {
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        await pause()
+        await snapshot("09-dark")
+        NSApp.appearance = nil
+        await click("sidebar-all")
+        model.setMinified(true)
+        await pause(0.8)
+        check("minified view hides the sidebar", !exists("new-list"))
+        await snapshot("10-minified")
+        model.setMinified(false)
+        await pause(0.8)
+    }
+
+    // MARK: Reading the app
+
+    private func task(titled title: String) -> TodoTask? {
+        store.state.tasks.values
+            .filter { $0.title == title && !$0.isCompleted }
+            .first ?? store.state.tasks.values.first { $0.title == title }
+    }
+
+    private func check(_ name: String, _ condition: Bool) {
+        print("\(condition ? "PASS" : "FAIL") \(name)")
+        fflush(stdout)
+        if !condition { failures += 1 }
+    }
+
+    private func exists(_ identifier: String) -> Bool { TestRegistry.visible(identifier) != nil }
+
+    private func text(_ identifier: String) -> String? { TestRegistry.visible(identifier)?.value }
+
+    // MARK: Driving the app
+
+    private func pause(_ seconds: Double = 0.25) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    /// Clicks the centre of an element with real mouse events, so that hit testing decides what happens.
+    private func click(_ identifier: String) async {
+        guard let frame = TestRegistry.visible(identifier)?.frame else {
+            check("element exists: \(identifier)", false)
+            return
+        }
+        // SwiftUI's global space has its origin at the top left; AppKit's window space at the bottom left.
+        let height = window.contentView?.bounds.height ?? 0
+        let point = NSPoint(x: frame.midX, y: height - frame.midY)
+        let hit = window.contentView?.superview?.hitTest(point).map { String(describing: Swift.type(of: $0)) } ?? "nil"
+        print("click \(identifier) at \(point) hit \(hit)")
+        window.makeKeyAndOrderFront(nil)
+        // NSTableView handles mouse-down in a tracking loop that pulls the mouse-up from the event
+        // queue, so the up has to be queued before the down is delivered.
+        NSApp.postEvent(mouseEvent(.leftMouseUp, at: point), atStart: false)
+        NSApp.sendEvent(mouseEvent(.leftMouseDown, at: point))
+        await pause()
+    }
+
+    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+        NSEvent.mouseEvent(
+            with: type,
+            location: point,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 1,
+            pressure: type == .leftMouseDown ? 1 : 0
+        )!
+    }
+
+    /// Goes through the focused text view's input path, which is where real keystrokes end up.
+    private func type(_ text: String) async {
+        guard !text.isEmpty else { return }
+        if let editor = window.firstResponder as? NSTextView {
+            editor.insertText(text, replacementRange: editor.selectedRange())
+        } else {
+            check("a text field has focus to type \"\(text)\"", false)
+        }
+        await pause()
+    }
+
+    private func selectAllInField() {
+        (window.firstResponder as? NSTextView)?.selectAll(nil)
+    }
+
+    private func pressReturn() async {
+        let event = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: "\r",
+            charactersIgnoringModifiers: "\r",
+            isARepeat: false,
+            keyCode: 36
+        )!
+        NSApp.sendEvent(event)
+        await pause()
+    }
+
+    /// Every item in the main menu that has a shortcut.
+    private func shortcutItems() -> [NSMenuItem] {
+        func walk(_ menu: NSMenu) -> [NSMenuItem] {
+            menu.items.flatMap { item -> [NSMenuItem] in
+                (item.keyEquivalent.isEmpty ? [] : [item]) + (item.submenu.map(walk) ?? [])
+            }
+        }
+        return NSApp.mainMenu.map(walk) ?? []
+    }
+
+    private static let relevantModifiers: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
+
+    /// Finds the item bound to a shortcut and fires it. Synthetic key events do not match menu items the
+    /// way hardware events do (a synthetic ⌘⇧Z can land on Undo), so this checks the binding directly.
+    private func menuKey(_ key: String, _ modifiers: NSEvent.ModifierFlags = [.command]) async {
+        let match = shortcutItems().first {
+            $0.keyEquivalent.lowercased() == key
+                && $0.keyEquivalentModifierMask.intersection(Self.relevantModifiers) == modifiers
+        }
+        let name = "\(modifiers.contains(.shift) ? "⌘⇧" : "⌘")\(key.uppercased())"
+        guard let match, let menu = match.menu, let index = Optional(menu.index(of: match)) else {
+            check("menu has shortcut \(name)", false)
+            return
+        }
+        // AppKit validates a menu before it acts on a shortcut; do the same before reading the state.
+        menu.update()
+        await pause(0.1)
+        check("\(name) is \"\(match.title)\" and enabled", match.isEnabled)
+        menu.performActionForItem(at: index)
+        await pause()
+    }
+
+    /// Two items with one shortcut means one of them silently never fires.
+    private func shortcutsAreUnique() {
+        let keys = shortcutItems().map {
+            "\($0.keyEquivalentModifierMask.intersection(Self.relevantModifiers).rawValue)-\($0.keyEquivalent.lowercased())"
+        }
+        let duplicates = Dictionary(grouping: keys, by: { $0 }).filter { $0.value.count > 1 }.keys
+        print("shortcuts: " + shortcutItems().map { "\($0.keyEquivalent)=\($0.title)" }.joined(separator: ", "))
+        check("no two menu items share a shortcut (\(duplicates.sorted()))", duplicates.isEmpty)
+    }
+
+    private func snapshot(_ name: String) async {
+        await pause(0.3)
+        guard let view = window.contentView?.superview ?? window.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            check("snapshot \(name)", false)
+            return
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            check("snapshot \(name)", false)
+            return
+        }
+        try? png.write(to: output.appendingPathComponent("\(name).png"))
+    }
+}
+
+/// Where each `testID`-tagged control is. Entries outlive their view: geometry callbacks only fire on a
+/// change, so a control that comes back to the same spot would otherwise never be known again.
+enum TestRegistry {
+    struct Entry {
+        var frame: CGRect = .zero
+        var value: String?
+        var isVisible = true
+    }
+    @MainActor static var entries: [String: Entry] = [:]
+
+    @MainActor static func visible(_ id: String) -> Entry? {
+        entries[id].flatMap { $0.isVisible ? $0 : nil }
+    }
+}
+#endif
+
+extension View {
+    /// Names a control for accessibility and, in debug builds, for the self-test to find and click.
+    func testID(_ id: String, value: String? = nil) -> some View {
+        #if DEBUG
+        return accessibilityIdentifier(id)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                TestRegistry.entries[id, default: .init()].frame = frame
+            }
+            .onAppear {
+                TestRegistry.entries[id, default: .init()].isVisible = true
+                TestRegistry.entries[id]?.value = value
+            }
+            .onChange(of: value) { _, newValue in TestRegistry.entries[id]?.value = newValue }
+            .onDisappear { TestRegistry.entries[id]?.isVisible = false }
+        #else
+        return accessibilityIdentifier(id)
+        #endif
+    }
+}
