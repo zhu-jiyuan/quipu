@@ -24,6 +24,23 @@ final class AppModel {
 
     var renamingList: ID?
     var renamingGroup: ID?
+    /// Set while the new-list card is open in the sidebar; holds the group the list will go into.
+    var newListGroup: ID??
+
+    /// Tasks just ticked off: they look done but stay where they are for a moment, so the tick can be
+    /// seen and a mistaken click taken back with another.
+    private(set) var completing: Set<ID> = []
+    /// A task the task pane should scroll to, such as one just added.
+    var revealTask: ID?
+    /// The note at the bottom of the window after a deletion, with a way to take it back.
+    private(set) var toast: Toast?
+
+    struct Toast: Identifiable {
+        let id = UUID()
+        let message: String
+        /// The document right after the change. Once it moves on, Undo would undo something else.
+        let state: TodoState
+    }
 
     /// Updated on day change, so everything date-derived re-renders at midnight.
     private(set) var currentDay: Day
@@ -81,20 +98,19 @@ final class AppModel {
         list.isInbox ? L("Tasks") : list.title
     }
 
-    func theme(of container: Container) -> AppTheme {
-        switch container {
-        case .list(let id):
-            return AppTheme.named(store.state.lists[id]?.theme ?? "blue")
-        default:
-            let key = container.smartKey ?? ""
-            return AppTheme.named(store.settings.smartTheme[key] ?? AppTheme.defaultName(forSmartList: key))
-        }
+    /// Opens the new-list card, where the list gets its name and sticker.
+    func newList(group: ID? = nil) {
+        showSidebar = true
+        newListGroup = .some(group)
     }
 
-    func newList(group: ID? = nil) {
-        let id = store.createList(title: L("Untitled list"), group: group)
+    func createList(title: String, sticker: Sticker) {
+        guard case .some(let group) = newListGroup else { return }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let id = store.createList(title: trimmed, group: group, sticker: sticker)
+        newListGroup = nil
         selection = .list(id)
-        renamingList = id
     }
 
     func newGroup() {
@@ -102,11 +118,51 @@ final class AppModel {
     }
 
     func toggleCompleted(_ ids: [ID]) {
-        let completing = ids.compactMap { store.state.tasks[$0] }.contains { !$0.isCompleted }
+        let completes = ids.compactMap { store.state.tasks[$0] }.contains { !$0.isCompleted }
+        completing.subtract(ids)
         store.toggleCompleted(ids)
-        if completing, store.settings.playCompletionSound {
-            NSSound(named: "Glass")?.play()
+        if completes { playCompletionSound() }
+    }
+
+    /// A click on a task's circle: ticks it now and moves it to the completed ones a moment later.
+    func tickOff(_ id: ID) {
+        guard let task = store.state.tasks[id] else { return }
+        if completing.remove(id) != nil { return }
+        guard !task.isCompleted else { return store.toggleCompleted([id]) }
+        completing.insert(id)
+        playCompletionSound()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self, self.completing.remove(id) != nil, self.store.state.tasks[id]?.isCompleted == false else { return }
+            self.store.toggleCompleted([id])
         }
+    }
+
+    func looksCompleted(_ task: TodoTask) -> Bool {
+        task.isCompleted || completing.contains(task.id)
+    }
+
+    private func playCompletionSound() {
+        if store.settings.playCompletionSound { NSSound(named: "Glass")?.play() }
+    }
+
+    func showToast(_ message: String) {
+        let toast = Toast(message: message, state: store.state)
+        self.toast = toast
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            if self?.toast?.id == toast.id { self?.toast = nil }
+        }
+    }
+
+    func dismissToast() { toast = nil }
+
+    /// Called on every document change: a toast's Undo only makes sense until something else changes.
+    func documentChanged() {
+        if let toast, toast.state != store.state { self.toast = nil }
+    }
+
+    func undoFromToast() {
+        toast = nil
+        store.undo()
     }
 
     /// `ids` default to the current selection, which is what menu commands act on.
@@ -119,9 +175,11 @@ final class AppModel {
         } else {
             message = L("%d tasks will be permanently deleted.", ids.count)
         }
+        let done = ids.count == 1 ? L("Deleted “%@”", store.state.tasks[ids[0]]?.title ?? "") : L("Deleted %d tasks", ids.count)
         confirm(message, action: ids.count == 1 ? L("Delete task") : L("Delete %d tasks", ids.count)) {
             self.selectedTasks.subtract(ids)
             self.store.deleteTasks(ids)
+            self.showToast(done)
         }
     }
 
@@ -130,6 +188,7 @@ final class AppModel {
         confirm(L("“%@” and all its tasks will be permanently deleted.", list.title), action: L("Delete list")) {
             if self.selection == .list(id) { self.selection = .myDay }
             self.store.deleteList(id)
+            self.showToast(L("Deleted “%@”", list.title))
         }
     }
 

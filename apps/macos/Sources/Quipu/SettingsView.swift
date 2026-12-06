@@ -1,0 +1,210 @@
+import SwiftUI
+import TodoCore
+
+struct SettingsView: View {
+    @Bindable var store: TodoStore
+    let themes: ThemeStore
+
+    var body: some View {
+        TabView {
+            general.tabItem { Label(L("General"), systemImage: "gearshape") }
+            lists.tabItem { Label(L("Lists"), systemImage: "list.bullet") }
+            AppearanceSettings(themes: themes).tabItem { Label(L("Appearance"), systemImage: "paintpalette") }
+        }
+        .frame(width: 520)
+        .padding()
+    }
+
+    private var general: some View {
+        Form {
+            Section {
+                Toggle(L("Add new tasks to the top"), isOn: $store.settings.addNewTasksOnTop)
+                Toggle(L("Move starred tasks to the top"), isOn: $store.settings.moveStarredToTop)
+                Toggle(L("Show detail view when creating new tasks"), isOn: $store.settings.openDetailOnCreate)
+            }
+            Section {
+                Toggle(L("Recognize dates and times in task titles"), isOn: $store.settings.recognizeDates)
+                Toggle(L("Remove dates and times from task titles once recognized"), isOn: $store.settings.removeDateText)
+                    .disabled(!store.settings.recognizeDates)
+            }
+            Section {
+                Toggle(L("Play completion sound"), isOn: $store.settings.playCompletionSound)
+                Toggle(L("Confirm before deleting"), isOn: $store.settings.confirmBeforeDeleting)
+            }
+            Section {
+                Picker(L("Badge on Dock icon"), selection: $store.settings.badge) {
+                    Text(L("Never")).tag(BadgeMode.never)
+                    Text(L("Due today and overdue")).tag(BadgeMode.dueAndOverdue)
+                    Text(L("Added to My Day and not completed")).tag(BadgeMode.myDay)
+                }
+                Toggle(L("Show menu bar icon"), isOn: $store.settings.showMenuBarIcon)
+                Text(L("Quick add shortcut: ⌃⌥Space")).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var lists: some View {
+        Form {
+            Section(L("Show lists")) {
+                smartToggle("important", L("Important"))
+                smartToggle("planned", L("Planned"))
+                smartToggle("all", L("All"))
+                smartToggle("completed", L("Completed"))
+                Toggle(L("Hide list when empty"), isOn: $store.settings.hideEmptySmartLists)
+            }
+            Section(L("My Day")) {
+                Toggle(L("Auto populate tasks in My Day"), isOn: $store.settings.autoPopulateMyDay)
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func smartToggle(_ key: String, _ title: String) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { !store.settings.hiddenSmartLists.contains(key) },
+            set: { isVisible in
+                if isVisible {
+                    store.settings.hiddenSmartLists.remove(key)
+                } else {
+                    store.settings.hiddenSmartLists.insert(key)
+                }
+            }
+        ))
+    }
+}
+
+/// Themes are files: pick one here, or edit the files with any editor and watch the window follow.
+private struct AppearanceSettings: View {
+    let themes: ThemeStore
+    @Environment(\.journal) private var journal
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(L("Theme")).font(journal.title(22))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14)], spacing: 14) {
+                    ForEach(themes.entries) { entry in
+                        ThemeCard(entry: entry, isCurrent: entry.name == themes.currentName) {
+                            themes.select(entry.name)
+                        }
+                    }
+                    Button(action: themes.duplicateCurrent) {
+                        VStack(spacing: 6) {
+                            Image(systemName: "plus").font(.title2).foregroundStyle(journal.inkBlue)
+                            Text(L("Duplicate current theme")).multilineTextAlignment(.center)
+                        }
+                        .foregroundStyle(journal.muted)
+                        .frame(maxWidth: .infinity, minHeight: 118)
+                        .dashedSpot(cornerRadius: 12, fill: false)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text(L("Built-in themes are read-only: duplicate one to change it. A Ghostty theme file dropped into the folder works as it is."))
+                    .font(journal.small)
+                    .foregroundStyle(journal.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("Theme folder")).fontWeight(.semibold)
+                    Text(themes.themesURL.path)
+                        .font(journal.small)
+                        .foregroundStyle(journal.muted)
+                        .textSelection(.enabled)
+                    HStack {
+                        Button(L("Show in Finder"), action: themes.revealFolder)
+                        Button(L("Edit config"), action: themes.openConfig)
+                    }
+                    Text(L("Edit with any editor. Saving restyles the window, no restart."))
+                        .font(journal.small)
+                        .foregroundStyle(journal.muted)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .labelSticker(cornerRadius: 12)
+
+                ForEach(themes.issues) { item in
+                    HStack(alignment: .top, spacing: 10) {
+                        IconSticker(symbol: "exclamationmark", color: .coral, size: 24, tilt: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("%@, line %d:", item.file, item.issue.line)).fontWeight(.semibold).foregroundStyle(journal.alert)
+                            Text(item.issue.text).font(journal.small)
+                            Text(Self.explain(item.issue.problem)).font(journal.small).foregroundStyle(journal.muted)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(journal.sticker(.butter), in: RoundedRectangle(cornerRadius: 4))
+                    .testID("theme-issue")
+                }
+            }
+            .padding(20)
+        }
+        .frame(height: 560)
+        .background(PaperBackground())
+    }
+
+    static func explain(_ problem: ConfigIssue.Problem) -> String {
+        switch problem {
+        case .notKeyValue: return L("Not a key = value line. Skipped.")
+        case .invalidColor: return L("Not a colour; write #rrggbb. Skipped.")
+        case .invalidNumber: return L("Not a number in range. Skipped.")
+        case .invalidPalette: return L("Write palette = N=#rrggbb with N from 0 to 255. Skipped.")
+        case .invalidTheme: return L("Write a theme name, or light:Name,dark:Name. Skipped.")
+        case .invalidBool: return L("Write true or false. Skipped.")
+        case .invalidChoice(let options): return L("Use one of: %@. Skipped.", options.joined(separator: ", "))
+        case .missingTheme: return L("No theme has this name, so Journal is used.")
+        }
+    }
+}
+
+private struct ThemeCard: View {
+    let entry: ThemeStore.Entry
+    let isCurrent: Bool
+    let pick: () -> Void
+    @Environment(\.journal) private var journal
+
+    var body: some View {
+        let preview = Journal(theme: entry.theme, config: AppearanceConfig())
+        Button(action: pick) {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack(alignment: .bottomLeading) {
+                    PaperBackground()
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Circle().strokeBorder(preview.ink, style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2])).frame(width: 11, height: 11)
+                            Capsule().fill(preview.ink).frame(width: 70, height: 4)
+                        }
+                        HStack(spacing: 6) {
+                            StickerView(shape: .circle, color: preview.sticker(.sage), size: 12, tilt: 0)
+                            Capsule().fill(preview.muted).frame(width: 48, height: 4)
+                            StickerView(shape: .star, color: preview.sticker(.coral), size: 12, tilt: 10)
+                        }
+                    }
+                    .padding(10)
+                }
+                .environment(\.journal, preview)
+                .frame(height: 66)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                Text(entry.name).fontWeight(.medium).lineLimit(1)
+                Text(L(entry.isBuiltIn ? "Built-in" : "Theme file"))
+                    .font(journal.small)
+                    .foregroundStyle(journal.muted)
+            }
+            .padding(8)
+            .labelSticker(cornerRadius: 12)
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isCurrent ? journal.ink : .clear, lineWidth: 2))
+            .overlay(alignment: .topTrailing) {
+                if isCurrent {
+                    IconSticker(symbol: "checkmark", color: .sage, size: 28, tilt: -10)
+                        .offset(x: 8, y: -8)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+        .testID("theme-\(entry.name)")
+    }
+}

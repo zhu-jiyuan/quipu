@@ -1,4 +1,6 @@
-# Todo With Me
+# Quipu
+
+Named after the quipu, the knotted cords the Inca kept records with.
 
 A to-do app that recreates the behaviour of Microsoft To Do: My Day and its suggestions, smart lists,
 steps, reminders, repeating tasks and natural-language dates. It keeps everything locally. It is an

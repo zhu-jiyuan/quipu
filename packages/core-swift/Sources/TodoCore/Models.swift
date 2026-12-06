@@ -131,13 +131,32 @@ public struct ListGroup: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
+/// A list's sticker in the sidebar. Colours name theme palette slots, so a theme file recolours them.
+public struct Sticker: Hashable, Codable, Sendable {
+    public enum Shape: String, CaseIterable, Codable, Sendable {
+        case circle, square, heart, star, cloud
+    }
+
+    public enum Color: String, CaseIterable, Codable, Sendable {
+        case butter, pink, blue, sage, coral
+    }
+
+    public var shape: Shape
+    public var color: Color
+
+    public init(_ shape: Shape, _ color: Color) {
+        self.shape = shape
+        self.color = color
+    }
+}
+
 public struct TaskList: Identifiable, Hashable, Codable, Sendable {
     public var id: ID
     public var title: String
     public var groupID: ID?
     public var position: Double
     public var isInbox: Bool
-    public var theme: String
+    public var sticker: Sticker
     public var sort: SortOrder
     public var showCompleted: Bool
     public var createdAt: Date
@@ -148,7 +167,7 @@ public struct TaskList: Identifiable, Hashable, Codable, Sendable {
         groupID: ID? = nil,
         position: Double = 0,
         isInbox: Bool = false,
-        theme: String = "blue",
+        sticker: Sticker = Sticker(.circle, .blue),
         sort: SortOrder = SortOrder(),
         showCompleted: Bool = true,
         createdAt: Date = Date()
@@ -158,7 +177,7 @@ public struct TaskList: Identifiable, Hashable, Codable, Sendable {
         self.groupID = groupID
         self.position = position
         self.isInbox = isInbox
-        self.theme = theme
+        self.sticker = sticker
         self.sort = sort
         self.showCompleted = showCompleted
         self.createdAt = createdAt

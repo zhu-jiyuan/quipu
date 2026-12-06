@@ -1,15 +1,15 @@
 #!/bin/sh
-# Builds build/Todo With Me.app. Run through `mise run macos:build`, which selects Xcode's toolchain.
+# Builds build/Quipu.app. Run through `mise run macos:build`, which selects Xcode's toolchain.
 set -eu
 cd "$(dirname "$0")/.."
 
-swift build -c release --product TodoWithMe
-binary="$(swift build -c release --show-bin-path)/TodoWithMe"
+swift build -c release --product Quipu
+binary="$(swift build -c release --show-bin-path)/Quipu"
 
-app="build/Todo With Me.app"
+app="build/Quipu.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$binary" "$app/Contents/MacOS/TodoWithMe"
+cp "$binary" "$app/Contents/MacOS/Quipu"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 
 workdir="$(mktemp -d)"

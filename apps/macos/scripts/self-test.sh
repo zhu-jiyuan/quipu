@@ -11,5 +11,5 @@ data="$(mktemp -d)"
 trap 'rm -rf "$data"' EXIT
 rm -rf "$out"
 
-swift build --product TodoWithMe
-"$(swift build --show-bin-path)/TodoWithMe" --self-test "$out" --data-dir "$data" --seed-demo "$@"
+swift build --product Quipu
+"$(swift build --show-bin-path)/Quipu" --self-test "$out" --data-dir "$data" --seed-demo "$@"

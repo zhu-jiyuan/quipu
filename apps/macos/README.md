@@ -1,4 +1,4 @@
-# Todo With Me for macOS
+# Quipu for macOS
 
 A native SwiftUI and AppKit app, built on [`TodoCore`](../../packages/core-swift).
 Requires macOS 14+ and Xcode. Run the tasks below from anywhere in the repository.
@@ -7,11 +7,40 @@ Requires macOS 14+ and Xcode. Run the tasks below from anywhere in the repositor
 | --- | --- |
 | `mise run macos:run` | Builds and opens the app |
 | `mise run macos:demo` | Builds and opens it with sample data in `build/demo-data` |
-| `mise run macos:build` | Builds `build/Todo With Me.app` |
+| `mise run macos:build` | Builds `build/Quipu.app` |
 | `mise run macos:self-test` | Runs the end-to-end test; screenshots go to `build/self-test` |
 | `mise run macos:clean` | Removes the build cache and test output, keeping the built app |
 
-Data lives in `~/Library/Application Support/TodoWithMe`.
+Data lives in `~/Library/Application Support/Quipu`.
+
+## Themes
+
+The look comes from plain files in the data directory, in [Ghostty](https://ghostty.org)'s syntax.
+Saving one restyles the window within a second.
+
+```
+config            theme = Journal            (or theme = light:Journal,dark:Night)
+                  font-family = JetBrainsMono Nerd Font
+                  font-family = PingFang SC  (later families fill in what earlier ones lack)
+                  title-font-family = ...
+                  font-size = 13
+themes/<Name>     one theme per file; the file name is the theme name
+```
+
+A Ghostty theme file works as it is:
+- `background` is the paper and `foreground` the ink.
+- `cursor-color` is the accent.
+- `selection-background` is the white of labels and cards.
+- `palette` slots 1 to 5 are the sticker colours: coral, sage, butter, blue, pink.
+
+This app adds its own keys:
+- `paper = grid|dot|ruled|plain` and `paper-size`
+- `paper-line-color` and `paper-margin-color`
+- `stickers = true|false` and `sticker-border`
+
+A Ghostty theme has none of these keys, so it gets plain paper and flat stickers. The built-in themes
+are Journal and Notebook Paper; a file with the same name replaces one. Settings › Appearance picks a
+theme, duplicates the current one into the folder, and lists any line that was skipped and why.
 
 The end-to-end test is compiled into debug builds only. It posts mouse and key events to the app's own
 window, so it needs no system permissions, but a window does appear while it runs.
@@ -19,10 +48,11 @@ window, so it needs no system permissions, but a window does appear while it run
 ## Layout
 
 ```
-Sources/TodoWithMe
+Sources/Quipu
   AppModel              Selection and focus on top of the store
   *View, TaskRow        Sidebar | task pane | detail or suggestions
   SystemServices        Notifications, ⌃⌥Space quick add, Dock badge
+  ThemeStore, Journal   Theme and config files, hot reload; paper and sticker views
   SelfTest              Debug-only end-to-end driver
 Resources/Info.plist    App bundle metadata
 scripts/                Bundle building, icon drawing, self-test runner

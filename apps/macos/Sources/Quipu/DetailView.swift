@@ -8,12 +8,28 @@ struct DetailView: View {
     let task: TodoTask
 
     private var store: TodoStore { model.store }
-    private var tint: Color { model.theme(of: model.selection).accent }
+    @Environment(\.journal) private var journal
 
+    /// A tear-off memo pad: a punched band on top, the task below.
     var body: some View {
         VStack(spacing: 0) {
+            Canvas { context, size in
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(journal.sticker(.sage)))
+                for x in stride(from: 10.0, to: size.width, by: 18) {
+                    context.fill(Path(ellipseIn: CGRect(x: x - 3, y: size.height / 2 - 3, width: 6, height: 6)),
+                                 with: .color(journal.paper))
+                }
+            }
+            .frame(height: 20)
+            Path { path in
+                path.move(to: .zero)
+                path.addLine(to: CGPoint(x: 2000, y: 0))
+            }
+            .stroke(journal.muted.opacity(0.6), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+            .frame(height: 1)
+            .clipped()
             ScrollView {
-                VStack(spacing: 8) {
+                VStack(spacing: 10) {
                     titleCard
                     myDayCard
                     planningCard
@@ -21,13 +37,17 @@ struct DetailView: View {
                     attachmentsCard
                     NoteEditor(store: store, task: task)
                 }
-                .padding(10)
-                .padding(.top, 26)
+                .padding(12)
             }
             footer
         }
+        .background(journal.card)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 4, bottomLeadingRadius: 14, bottomTrailingRadius: 14, topTrailingRadius: 4))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        .padding(.top, 30)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 14)
         .frame(maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
         .onDrop(of: [.fileURL], isTargeted: nil, perform: dropFiles)
         .testID("detail-pane")
     }
@@ -37,27 +57,26 @@ struct DetailView: View {
     private var titleCard: some View {
         DetailCard {
             HStack(alignment: .top, spacing: 10) {
-                CompletionCircle(isCompleted: task.isCompleted, tint: tint) {
+                CompletionSticker(isCompleted: task.isCompleted, seed: task.id) {
                     model.toggleCompleted([task.id])
                 }
                 .testID("detail-complete")
                 CommitTextField(
                     placeholder: "",
                     text: task.title,
-                    font: .system(size: 17, weight: .semibold),
+                    font: journal.title(21),
                     strikethrough: task.isCompleted,
                     identifier: "detail-title"
                 ) { store.setTitle($0, task: task.id) }
                 .id("title-\(task.id)")
-                StarButton(isOn: task.isImportant, tint: tint) { store.toggleImportant([task.id]) }
+                StarButton(isOn: task.isImportant, size: 22) { store.toggleImportant([task.id]) }
                     .testID("detail-star")
             }
-            .padding(12)
-            Divider()
+            .padding(.vertical, 6)
             ForEach(store.state.steps(of: task.id)) { step in
-                StepRow(store: store, model: model, step: step, tint: tint)
+                StepRow(store: store, model: model, step: step)
             }
-            AddStepField(store: store, taskID: task.id, hasSteps: !store.state.steps(of: task.id).isEmpty, tint: tint)
+            AddStepField(store: store, taskID: task.id, hasSteps: !store.state.steps(of: task.id).isEmpty)
                 .id("add-step-\(task.id)")
         }
     }
@@ -71,7 +90,7 @@ struct DetailView: View {
                 DetailActionLabel(
                     icon: "sun.max",
                     title: L(inMyDay ? "Added to My Day " : "Add to My Day"),
-                    tint: inMyDay ? tint : nil
+                    sticker: inMyDay ? .butter : nil
                 )
                 .contentShape(Rectangle())
                 .onTapGesture { if !inMyDay { store.toggleMyDay([task.id]) } }
@@ -88,11 +107,9 @@ struct DetailView: View {
 
     private var planningCard: some View {
         DetailCard {
-            ReminderRow(model: model, task: task, tint: tint)
-            Divider().padding(.leading, 40)
-            DueRow(model: model, task: task, tint: tint)
-            Divider().padding(.leading, 40)
-            RepeatRow(model: model, task: task, tint: tint)
+            ReminderRow(model: model, task: task)
+            DueRow(model: model, task: task)
+            RepeatRow(model: model, task: task)
         }
     }
 
@@ -108,8 +125,8 @@ struct DetailView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(attachment.name).lineLimit(1)
                         Text(ByteCountFormatter.string(fromByteCount: attachment.size, countStyle: .file))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(journal.small)
+                            .foregroundStyle(journal.muted)
                     }
                     Spacer()
                     ClearButton(help: L("Remove file")) { store.removeAttachment(attachment.id) }
@@ -118,10 +135,9 @@ struct DetailView: View {
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
                 .onTapGesture(count: 2) { NSWorkspace.shared.open(model.attachmentURL(attachment)) }
-                Divider().padding(.leading, 40)
             }
             Button(action: pickFiles) {
-                DetailActionLabel(icon: "paperclip", title: L("Add file"), tint: nil)
+                DetailActionLabel(icon: "paperclip", title: L("Add file"), sticker: nil)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -162,8 +178,7 @@ struct DetailView: View {
             .testID("detail-hide")
             Spacer()
             Text(footerText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(journal.small)
                 .lineLimit(1)
                 .testID("detail-footer")
             Spacer()
@@ -176,9 +191,10 @@ struct DetailView: View {
             .testID("detail-delete")
         }
         .buttonStyle(.plain)
+        .foregroundStyle(journal.muted)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(.bar)
+        .overlay(alignment: .top) { Rectangle().fill(journal.line).frame(height: 1) }
     }
 
     private var footerText: String {
@@ -191,39 +207,47 @@ struct DetailView: View {
 
 // MARK: Building blocks
 
+/// One part of the memo, ruled off from the next.
 private struct DetailCard<Content: View>: View {
     @ViewBuilder let content: Content
+    @Environment(\.journal) private var journal
 
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator.opacity(0.5)))
+            .padding(.bottom, 8)
+            .overlay(alignment: .bottom) { Rectangle().fill(journal.line).frame(height: 1) }
     }
 }
 
+/// A row whose round sticker is stuck on when the thing is set, and an empty spot when it is not.
 private struct DetailActionLabel: View {
     let icon: String
     let title: String
-    let tint: Color?
+    let sticker: Sticker.Color?
+    var titleColor: Color?
     var subtitle: String?
+    @Environment(\.journal) private var journal
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon)
-                .frame(width: 18)
-                .foregroundStyle(tint ?? .secondary)
+            IconSticker(
+                symbol: icon,
+                color: sticker,
+                size: 26,
+                tilt: stickerTilt(icon, range: 7)
+            )
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .foregroundStyle(tint ?? .secondary)
+                    .foregroundStyle(titleColor ?? (sticker == nil ? journal.muted : journal.ink))
                     .lineLimit(1)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(journal.small).foregroundStyle(journal.muted).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
+        .padding(.horizontal, 4)
+        .frame(minHeight: 42)
     }
 }
 
@@ -251,12 +275,13 @@ private struct RowMenu<Content: View, Label: View>: View {
 private struct ClearButton: View {
     let help: String
     let action: () -> Void
+    @Environment(\.journal) private var journal
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(journal.muted)
                 .frame(width: 34, height: 34)
                 .contentShape(Rectangle())
         }
@@ -303,12 +328,11 @@ private struct StepRow: View {
     let store: TodoStore
     let model: AppModel
     let step: TaskStep
-    let tint: Color
+    @Environment(\.journal) private var journal
 
     var body: some View {
-        HStack(spacing: 10) {
-            CompletionCircle(isCompleted: step.isCompleted, tint: tint) { store.toggleStep(step.id) }
-                .scaleEffect(0.85)
+        HStack(spacing: 8) {
+            CompletionSticker(isCompleted: step.isCompleted, seed: step.id, size: 16) { store.toggleStep(step.id) }
                 .testID("step-complete-\(step.title)")
             CommitTextField(
                 placeholder: "",
@@ -316,6 +340,7 @@ private struct StepRow: View {
                 strikethrough: step.isCompleted,
                 identifier: "step-title-\(step.title)"
             ) { store.setStepTitle($0, step: step.id) }
+            .foregroundStyle(step.isCompleted ? journal.muted : journal.ink)
             .id(step.id)
             Menu {
                 Button(L("Promote to task")) { store.promoteStep(step.id) }
@@ -327,8 +352,9 @@ private struct StepRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+        .overlay(alignment: .bottom) { Rectangle().fill(journal.line).frame(height: 1).padding(.leading, 36) }
         .contextMenu {
             Button(L("Promote to task")) { store.promoteStep(step.id) }
             Button(L("Delete step"), role: .destructive) { store.deleteStep(step.id) }
@@ -340,14 +366,14 @@ private struct AddStepField: View {
     let store: TodoStore
     let taskID: ID
     let hasSteps: Bool
-    let tint: Color
+    @Environment(\.journal) private var journal
 
     @State private var text = ""
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "plus").foregroundStyle(tint).frame(width: 18)
+            Image(systemName: "plus").fontWeight(.bold).foregroundStyle(journal.inkBlue).frame(width: 24)
             TextField(L(hasSteps ? "Next step" : "Add step"), text: $text)
                 .textFieldStyle(.plain)
                 .focused($focused)
@@ -359,15 +385,15 @@ private struct AddStepField: View {
                     }
                 }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 40)
+        .padding(.horizontal, 4)
+        .frame(minHeight: 38)
     }
 }
 
 private struct ReminderRow: View {
     let model: AppModel
     let task: TodoTask
-    let tint: Color
+    @Environment(\.journal) private var journal
     @State private var showPicker = false
     @State private var picked = Date()
 
@@ -395,11 +421,12 @@ private struct ReminderRow: View {
                     DetailActionLabel(
                         icon: "bell",
                         title: L("Remind me at %@", DateText.time(reminder)),
-                        tint: reminder > Date() ? tint : .red,
+                        sticker: .pink,
+                        titleColor: reminder > Date() ? nil : journal.alert,
                         subtitle: DateText.day(Day(reminder), today: model.currentDay)
                     )
                 } else {
-                    DetailActionLabel(icon: "bell", title: L("Remind me"), tint: nil)
+                    DetailActionLabel(icon: "bell", title: L("Remind me"), sticker: nil)
                 }
             }
             .testID("detail-remind")
@@ -427,7 +454,7 @@ private struct ReminderRow: View {
 private struct DueRow: View {
     let model: AppModel
     let task: TodoTask
-    let tint: Color
+    @Environment(\.journal) private var journal
     @State private var showPicker = false
     @State private var picked = Date()
 
@@ -449,10 +476,11 @@ private struct DueRow: View {
                     DetailActionLabel(
                         icon: "calendar",
                         title: L("Due %@", DateText.day(day, today: model.currentDay)),
-                        tint: day < model.currentDay && !task.isCompleted ? .red : tint
+                        sticker: .blue,
+                        titleColor: day < model.currentDay && !task.isCompleted ? journal.alert : nil
                     )
                 } else {
-                    DetailActionLabel(icon: "calendar", title: L("Add due date"), tint: nil)
+                    DetailActionLabel(icon: "calendar", title: L("Add due date"), sticker: nil)
                 }
             }
             .testID("detail-due")
@@ -480,7 +508,6 @@ private struct DueRow: View {
 private struct RepeatRow: View {
     let model: AppModel
     let task: TodoTask
-    let tint: Color
     @State private var showCustom = false
 
     private var store: TodoStore { model.store }
@@ -497,9 +524,9 @@ private struct RepeatRow: View {
                 Button(L("Custom")) { showCustom = true }
             } label: {
                 if let rule = task.recurrence {
-                    DetailActionLabel(icon: "repeat", title: DateText.recurrence(rule), tint: tint)
+                    DetailActionLabel(icon: "repeat", title: DateText.recurrence(rule), sticker: .sage)
                 } else {
-                    DetailActionLabel(icon: "repeat", title: L("Repeat"), tint: nil)
+                    DetailActionLabel(icon: "repeat", title: L("Repeat"), sticker: nil)
                 }
             }
             .testID("detail-repeat")
@@ -595,12 +622,12 @@ private struct CategoryCard: View {
                 }
             } label: {
                 if task.categories.isEmpty {
-                    DetailActionLabel(icon: "tag", title: L("Pick a category"), tint: nil)
+                    DetailActionLabel(icon: "tag", title: L("Pick a category"), sticker: nil)
                 } else {
                     DetailActionLabel(
                         icon: "tag",
                         title: task.categories.map(TaskCategory.displayName).joined(separator: ", "),
-                        tint: TaskCategory.color(for: task.categories[0])
+                        sticker: .coral
                     )
                 }
             }
@@ -619,32 +646,36 @@ private struct CategoryCard: View {
     }
 }
 
-/// Saves as you type; keystrokes coalesce into one undo step in the store.
+/// A sticky note on the memo. Saves as you type; keystrokes coalesce into one undo step in the store.
 private struct NoteEditor: View {
     let store: TodoStore
     let task: TodoTask
     @State private var text = ""
     @FocusState private var focused: Bool
+    @Environment(\.journal) private var journal
 
     var body: some View {
-        DetailCard {
-            ZStack(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text(L("Add note"))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .allowsHitTesting(false)
-                }
-                TextEditor(text: $text)
-                    .scrollContentBackground(.hidden)
-                    .focused($focused)
-                    .padding(.horizontal, 7)
+        ZStack(alignment: .topLeading) {
+            if text.isEmpty {
+                Text(L("Add note"))
+                    .foregroundStyle(journal.ink(on: .butter).opacity(0.7))
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .frame(minHeight: 110)
-                    .testID("detail-note")
+                    .allowsHitTesting(false)
             }
+            TextEditor(text: $text)
+                .scrollContentBackground(.hidden)
+                .foregroundStyle(journal.ink(on: .butter))
+                .focused($focused)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 10)
+                .frame(minHeight: 110)
+                .testID("detail-note")
         }
+        .background(journal.sticker(.butter))
+        .shadow(color: .black.opacity(journal.stickers ? 0.12 : 0), radius: 0, x: 2, y: 3)
+        .rotationEffect(.degrees(journal.stickers ? -0.8 : 0))
+        .padding(.top, 6)
         .onAppear { text = task.note }
         .onChange(of: task.id) { text = task.note }
         .onChange(of: task.note) { _, newValue in if !focused { text = newValue } }

@@ -27,6 +27,7 @@ func sectionTitle(_ kind: SectionKind, store: TodoStore) -> String? {
 struct TaskPaneView: View {
     @Bindable var model: AppModel
     @State private var collapsed: Set<SectionKind> = []
+    @Environment(\.journal) private var journal
 
     private var store: TodoStore { model.store }
     private var container: Container { model.selection }
@@ -36,21 +37,16 @@ struct TaskPaneView: View {
         model.isSearching ? queries.search(model.search) : queries.sections(for: container)
     }
 
-    private var theme: AppTheme { model.theme(of: container) }
-
     var body: some View {
-        ZStack {
-            theme.background.ignoresSafeArea()
-            VStack(spacing: 0) {
-                if model.isSearching {
-                    searchHeader
-                } else {
-                    TaskHeader(model: model, container: container)
-                }
-                content
-                if !model.isSearching, container != .completed {
-                    AddTaskBar(model: model, container: container)
-                }
+        VStack(spacing: 0) {
+            if model.isSearching {
+                searchHeader
+            } else {
+                TaskHeader(model: model, container: container, sections: sections)
+            }
+            content
+            if !model.isSearching, container != .completed {
+                AddTaskBar(model: model, container: container)
             }
         }
     }
@@ -58,8 +54,7 @@ struct TaskPaneView: View {
     private var searchHeader: some View {
         let empty = sections.isEmpty
         return Text(L(empty ? "No results for: %@" : "Results for: %@", model.search))
-            .font(.system(size: 24, weight: .semibold))
-            .foregroundStyle(.white)
+            .font(journal.title(28))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 28)
             .padding(.top, 34)
@@ -69,22 +64,55 @@ struct TaskPaneView: View {
 
     @ViewBuilder private var content: some View {
         if sections.isEmpty {
-            EmptyStateView(text: model.isSearching ? "" : emptyText)
+            EmptyStateView(text: model.isSearching ? L("Try another word.") : emptyText) { emptyArt }
         } else {
             let allowsMove = !model.isSearching && queries.allowsReordering(container)
-            List(selection: $model.selectedTasks) {
-                ForEach(sections) { section in
-                    sectionView(section, allowsMove: allowsMove)
+            ScrollViewReader { proxy in
+                List(selection: $model.selectedTasks) {
+                    ForEach(sections) { section in
+                        sectionView(section, allowsMove: allowsMove)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .environment(\.defaultMinListRowHeight, 10)
+                .background(HidesListSelectionHighlight())
+                .onDeleteCommand { model.deleteTasks() }
+                .testID("task-list")
+                .contextMenu(forSelectionType: ID.self) { ids in
+                    TaskContextMenu(model: model, ids: Array(ids))
+                }
+                // Rows slide in, out and between sections whatever moved them, undo included.
+                .animation(.snappy(duration: 0.3), value: rowLayout)
+                .onChange(of: model.revealTask) { _, id in
+                    guard let id else { return }
+                    withAnimation(.snappy) { proxy.scrollTo(id) }
+                    model.revealTask = nil
                 }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 10)
-            .background(HidesListSelectionHighlight())
-            .onDeleteCommand { model.deleteTasks() }
-            .testID("task-list")
-            .contextMenu(forSelectionType: ID.self) { ids in
-                TaskContextMenu(model: model, ids: Array(ids))
+            // Another list is another page: it replaces this one instead of animating row by row.
+            .id(container)
+        }
+    }
+
+    /// What the rows are and where they sit, without their contents.
+    private var rowLayout: [String] {
+        sections.flatMap { section in
+            ["\(section.kind)"] + (collapsed.contains(section.kind) ? [] : section.tasks.map(\.id))
+        }
+    }
+
+    @ViewBuilder private var emptyArt: some View {
+        switch container {
+        case _ where model.isSearching: IconSticker(symbol: "magnifyingglass", color: .blue, size: 76, tilt: -8)
+        case .myDay: IconSticker(symbol: "sun.max", color: .butter, size: 76, tilt: -8)
+        case .important: IconSticker(symbol: "star", color: .pink, size: 76, tilt: -8)
+        case .planned: IconSticker(symbol: "calendar", color: .blue, size: 76, tilt: -8)
+        case .all: IconSticker(symbol: "infinity", color: .coral, size: 76, tilt: -8)
+        case .completed: IconSticker(symbol: "checkmark", color: .sage, size: 76, tilt: -8)
+        case .list(let id):
+            if let sticker = store.state.lists[id]?.sticker {
+                StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: 68, tilt: stickerTilt(id))
             }
         }
     }
@@ -96,10 +124,12 @@ struct TaskPaneView: View {
                 count: section.tasks.count,
                 isCollapsed: collapsed.contains(section.kind),
                 toggle: {
-                    if collapsed.contains(section.kind) {
-                        collapsed.remove(section.kind)
-                    } else {
-                        collapsed.insert(section.kind)
+                    withAnimation(.snappy(duration: 0.25)) {
+                        if collapsed.contains(section.kind) {
+                            collapsed.remove(section.kind)
+                        } else {
+                            collapsed.insert(section.kind)
+                        }
                     }
                 }
             )
@@ -122,15 +152,15 @@ struct TaskPaneView: View {
     private func taskRow(_ task: TodoTask) -> some View {
         let isSelected = model.selectedTasks.contains(task.id)
         let dragged = isSelected ? Array(model.selectedTasks) : [task.id]
-        return TaskRow(model: model, task: task, showListName: !isInSingleList)
+        return TaskRow(model: model, task: task, showListName: !isInSingleList, isSelected: isSelected)
             .tag(task.id)
             .listRowInsets(EdgeInsets(top: 1.5, leading: 18, bottom: 1.5, trailing: 18))
             .listRowSeparator(.hidden)
             .listRowBackground(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? AnyShapeStyle(Color.rowSelected) : AnyShapeStyle(Color.rowBackground))
+                Color.clear
+                    .labelSticker(isSelected, cornerRadius: 12)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 1.5)
+                    .padding(.vertical, 2)
             )
             .itemProvider { NSItemProvider(object: dragPayload(tasks: dragged) as NSString) }
     }
@@ -152,24 +182,12 @@ struct TaskPaneView: View {
     }
 }
 
-extension Color {
-    static let rowBackground = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 0.16, alpha: 0.94)
-            : NSColor(white: 1, alpha: 0.94)
-    })
-    static let rowSelected = Color(nsColor: NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.20, green: 0.27, blue: 0.40, alpha: 0.98)
-            : NSColor(red: 0.87, green: 0.92, blue: 1.0, alpha: 0.98)
-    })
-}
-
 private struct SectionHeaderRow: View {
     let title: String
     let count: Int
     let isCollapsed: Bool
     let toggle: () -> Void
+    @Environment(\.journal) private var journal
 
     var body: some View {
         Button(action: toggle) {
@@ -177,11 +195,11 @@ private struct SectionHeaderRow: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .bold))
                     .rotationEffect(.degrees(isCollapsed ? 0 : 90))
-                Text(title).fontWeight(.semibold)
-                Text("\(count)").opacity(0.8)
+                Text(title).font(journal.title(17))
+                Text("\(count)").font(journal.title(15))
                 Spacer()
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(journal.muted)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -189,15 +207,19 @@ private struct SectionHeaderRow: View {
     }
 }
 
-private struct EmptyStateView: View {
+private struct EmptyStateView<Art: View>: View {
     let text: String
+    @ViewBuilder let art: Art
+    @Environment(\.journal) private var journal
 
     var body: some View {
-        VStack {
+        VStack(spacing: 18) {
             Spacer()
+            art
             Text(text)
+                .font(journal.title(19))
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(journal.muted)
                 .frame(maxWidth: 320)
                 .testID("empty-state")
             Spacer()
@@ -211,42 +233,54 @@ private struct EmptyStateView: View {
 private struct TaskHeader: View {
     @Bindable var model: AppModel
     let container: Container
+    let sections: [TaskSection]
+    @Environment(\.journal) private var journal
 
     private var store: TodoStore { model.store }
     private var queries: Queries { model.queries }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .top, spacing: 18) {
+            if container == .myDay {
+                CalendarSticker(day: model.currentDay)
+                    .padding(.top, 4)
+            }
+            VStack(alignment: .leading, spacing: 6) {
                 Text(model.title(of: container))
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(journal.title(34))
                     .lineLimit(1)
                     .testID("pane-title", value: model.title(of: container))
-                listOptions
-                Spacer()
+                WavyLine()
+                    .stroke(journal.inkBlue, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: 130, height: 7)
+                let tasks = sections.flatMap(\.tasks)
+                if !tasks.isEmpty {
+                    ProgressDots(done: tasks.filter(\.isCompleted).count, total: tasks.count)
+                        .padding(.top, 4)
+                }
+                sortIndicator
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 6) {
                 if container == .planned { plannedFilter }
+                listOptions
                 if container == .myDay {
-                    Button {
+                    StickerButton(
+                        symbol: model.showSuggestions ? "lightbulb.fill" : "lightbulb",
+                        color: .blue,
+                        help: L(model.showSuggestions ? "Hide suggestions" : "Show suggestions"),
+                        tilt: 5
+                    ) {
                         model.showSuggestions.toggle()
-                    } label: {
-                        Image(systemName: model.showSuggestions ? "lightbulb.fill" : "lightbulb")
                     }
-                    .buttonStyle(.plain)
-                    .help(L(model.showSuggestions ? "Hide suggestions" : "Show suggestions"))
                     .testID("toggle-suggestions")
                 }
             }
-            if container == .myDay {
-                Text(Date().formatted(Date.FormatStyle().weekday(.wide).month(.wide).day()))
-                    .font(.subheadline)
-                    .opacity(0.9)
-            }
-            sortIndicator
+            .padding(.top, 4)
         }
-        .foregroundStyle(.white)
         .padding(.horizontal, 28)
-        .padding(.top, 34)
-        .padding(.bottom, 14)
+        .padding(.top, 30)
+        .padding(.bottom, 12)
     }
 
     @ViewBuilder private var sortIndicator: some View {
@@ -268,7 +302,8 @@ private struct TaskHeader: View {
                 .help(L("Remove sort order"))
             }
             .buttonStyle(.plain)
-            .font(.caption)
+            .font(journal.small)
+            .foregroundStyle(journal.muted)
             .padding(.top, 2)
         }
     }
@@ -302,7 +337,12 @@ private struct TaskHeader: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .tint(.white)
+        .foregroundStyle(journal.ink(on: .blue))
+        .tint(journal.ink(on: .blue))
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(Capsule().fill(journal.sticker(.blue)))
+        .overlay(Capsule().strokeBorder(journal.stickerBorder, lineWidth: journal.stickers ? 2.5 : 0))
         .testID("planned-filter")
     }
 
@@ -328,19 +368,6 @@ private struct TaskHeader: View {
                     store.setShowCompleted(!showing, for: container)
                 }
             }
-            Menu(L("Theme")) {
-                ForEach(AppTheme.all) { theme in
-                    Button {
-                        store.setTheme(theme.id, for: container)
-                    } label: {
-                        if model.theme(of: container) == theme {
-                            Label(theme.id.capitalized, systemImage: "checkmark")
-                        } else {
-                            Text(theme.id.capitalized)
-                        }
-                    }
-                }
-            }
             Button(L("Print list")) { model.printCurrentList() }
             if case .list(let id) = container, store.state.lists[id]?.isInbox == false {
                 Divider()
@@ -353,7 +380,12 @@ private struct TaskHeader: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .tint(.white)
+        .foregroundStyle(journal.ink(on: .sage))
+        .tint(journal.ink(on: .sage))
+        .frame(width: 30, height: 30)
+        .background(Circle().fill(journal.sticker(.sage)))
+        .overlay(Circle().strokeBorder(journal.stickerBorder, lineWidth: journal.stickers ? 2.5 : 0))
+        .rotationEffect(.degrees(journal.stickers ? -6 : 0))
         .help(L("List options"))
         .testID("list-options")
     }
@@ -391,6 +423,7 @@ private struct AddTaskBar: View {
     @State private var showDatePicker = false
     @State private var pickedDate = Date()
     @FocusState private var focused: Bool
+    @Environment(\.journal) private var journal
 
     private var placeholder: String {
         switch container {
@@ -408,33 +441,64 @@ private struct AddTaskBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "plus")
-                .foregroundStyle(.white)
+                .fontWeight(.bold)
+                .foregroundStyle(journal.inkBlue)
                 .frame(width: 20)
-            // Drawn by hand: macOS ignores colour on a TextField prompt, and the system grey is
-            // unreadable on a theme background.
+            // Drawn by hand: macOS ignores colour on a TextField prompt, and the system grey can be
+            // unreadable on a theme's paper.
             ZStack(alignment: .leading) {
                 if text.isEmpty {
                     Text(placeholder)
-                        .foregroundStyle(.white.opacity(0.85))
+                        .foregroundStyle(journal.muted)
                         .lineLimit(1)
                         .allowsHitTesting(false)
                 }
                 TextField("", text: $text)
                     .textFieldStyle(.plain)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(journal.ink)
                     .focused($focused)
                     .onSubmit(submit)
                     .testID("add-task-field", value: text)
             }
+            if let parsed { chips(parsed) }
             if !text.isEmpty { dueMenu }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 44)
-        .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 16)
+        .frame(height: 46)
+        .dashedSpot(cornerRadius: 23)
         .padding(.horizontal, 18)
         .padding(.top, 8)
         .padding(.bottom, 18)
         .onChange(of: model.focusAddTask) { focused = true }
+    }
+
+    /// What the title will turn into, shown while typing so a recognised date is no surprise.
+    private var parsed: ParsedTitle? {
+        let store = model.store
+        guard store.settings.recognizeDates, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        let result = DateParser(now: store.now(), calendar: store.calendar).parse(text)
+        return result.hasDetails ? result : nil
+    }
+
+    private func chips(_ parsed: ParsedTitle) -> some View {
+        HStack(spacing: 6) {
+            if dueDay == nil, let day = parsed.dueDay { chip(DateText.day(day, today: model.currentDay), "calendar") }
+            if let reminder = parsed.reminderAt { chip(DateText.reminder(reminder, today: model.currentDay), "bell") }
+            if let rule = parsed.recurrence { chip(DateText.recurrence(rule), "repeat") }
+            ForEach(parsed.categories, id: \.self) { chip(TaskCategory.displayName($0), "tag") }
+        }
+        .fixedSize()
+        .testID("add-task-chips")
+    }
+
+    private func chip(_ text: String, _ symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(journal.small)
+            .lineLimit(1)
+            .foregroundStyle(journal.ink(on: .blue))
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(Capsule(style: .circular).fill(journal.sticker(.blue)))
     }
 
     private var dueMenu: some View {
@@ -457,7 +521,6 @@ private struct AddTaskBar: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .tint(.white)
         .help(L("Add due date"))
         .popover(isPresented: $showDatePicker) {
             VStack(spacing: 8) {
@@ -478,6 +541,7 @@ private struct AddTaskBar: View {
         guard let id = model.store.addTask(title: text, to: container, dueDay: dueDay) else { return }
         text = ""
         dueDay = nil
+        model.revealTask = id
         if model.store.settings.openDetailOnCreate {
             model.selectedTasks = [id]
         }

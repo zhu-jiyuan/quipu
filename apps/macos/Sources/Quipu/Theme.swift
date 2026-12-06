@@ -2,64 +2,6 @@ import AppKit
 import SwiftUI
 import TodoCore
 
-/// List backgrounds are drawn in code; the app ships no image assets.
-struct AppTheme: Identifiable, Hashable {
-    let id: String
-    let colors: [Color]
-
-    static let all: [AppTheme] = [
-        AppTheme(id: "blue", colors: [rgb(0x2F6FDE), rgb(0x4C8FE8)]),
-        AppTheme(id: "purple", colors: [rgb(0x6B55C9), rgb(0x8B74DD)]),
-        AppTheme(id: "rose", colors: [rgb(0xC2477F), rgb(0xDB6A9B)]),
-        AppTheme(id: "red", colors: [rgb(0xC6443F), rgb(0xDF6A5F)]),
-        AppTheme(id: "green", colors: [rgb(0x2F8F5B), rgb(0x4DAA78)]),
-        AppTheme(id: "teal", colors: [rgb(0x18808F), rgb(0x34A0AE)]),
-        AppTheme(id: "grey", colors: [rgb(0x5D6673), rgb(0x7E8794)]),
-        AppTheme(id: "dawn", colors: [rgb(0xE88D67), rgb(0xD45D79), rgb(0x6A5ACD)]),
-        AppTheme(id: "ocean", colors: [rgb(0x0F4C81), rgb(0x1C8FB0), rgb(0x57C4B6)]),
-        AppTheme(id: "forest", colors: [rgb(0x1E4D3A), rgb(0x2F7A54), rgb(0x9DBF6B)]),
-        AppTheme(id: "dusk", colors: [rgb(0x25255E), rgb(0x5B3C88), rgb(0xC0587E)]),
-        AppTheme(id: "ember", colors: [rgb(0x7A1F2B), rgb(0xC6503A), rgb(0xE9A23B)]),
-    ]
-
-    static func named(_ id: String) -> AppTheme {
-        all.first { $0.id == id } ?? all[0]
-    }
-
-    static func defaultName(forSmartList key: String) -> String {
-        switch key {
-        case "myDay": return "ocean"
-        case "important": return "rose"
-        case "planned": return "teal"
-        case "all": return "purple"
-        case "completed": return "green"
-        default: return "blue"
-        }
-    }
-
-    /// The theme's own colour on light surfaces; a lightened one on dark surfaces, where the base
-    /// colour would not have enough contrast.
-    var accent: Color {
-        let base = NSColor(colors[0])
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            guard appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua else { return base }
-            return base.usingColorSpace(.sRGB)?.blended(withFraction: 0.5, of: .white) ?? base
-        })
-    }
-
-    var background: LinearGradient {
-        LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-}
-
-private func rgb(_ hex: Int) -> Color {
-    Color(
-        red: Double((hex >> 16) & 0xFF) / 255,
-        green: Double((hex >> 8) & 0xFF) / 255,
-        blue: Double(hex & 0xFF) / 255
-    )
-}
-
 /// Turns off the system's selection drawing for the table behind a SwiftUI List, for lists that draw
 /// selected rows themselves. SwiftUI has no modifier for this on macOS.
 struct HidesListSelectionHighlight: NSViewRepresentable {
@@ -82,22 +24,6 @@ struct HidesListSelectionHighlight: NSViewRepresentable {
     private static func tables(in view: NSView) -> [NSTableView] {
         if let table = view as? NSTableView { return [table] }
         return view.subviews.flatMap(tables)
-    }
-}
-
-struct VisualEffectBackground: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .sidebar
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        view.material = material
     }
 }
 

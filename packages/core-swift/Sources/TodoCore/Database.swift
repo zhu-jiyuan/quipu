@@ -67,6 +67,12 @@ public final class Database {
         );
         CREATE INDEX attachments_task ON attachments(task_id);
         """,
+        """
+        ALTER TABLE lists ADD COLUMN sticker_shape TEXT NOT NULL DEFAULT 'circle';
+        ALTER TABLE lists ADD COLUMN sticker_color TEXT NOT NULL DEFAULT 'blue';
+        ALTER TABLE lists DROP COLUMN theme;
+        UPDATE lists SET sticker_shape = 'square' WHERE is_inbox = 1;
+        """,
     ]
 
     public init(path: String) throws {
@@ -187,7 +193,8 @@ public final class Database {
             state.groups[group.id] = group
         }
         try query("""
-            SELECT id, title, group_id, position, is_inbox, theme, sort_type, sort_ascending, show_completed, created_at
+            SELECT id, title, group_id, position, is_inbox, sticker_shape, sticker_color, sort_type, sort_ascending,
+                   show_completed, created_at
             FROM lists
             """) { r in
             let list = TaskList(
@@ -196,10 +203,13 @@ public final class Database {
                 groupID: r.optionalString(2),
                 position: r.double(3),
                 isInbox: r.bool(4),
-                theme: r.string(5),
-                sort: SortOrder(type: SortType(rawValue: r.string(6)) ?? .manual, ascending: r.bool(7)),
-                showCompleted: r.bool(8),
-                createdAt: r.date(9)
+                sticker: Sticker(
+                    Sticker.Shape(rawValue: r.string(5)) ?? .circle,
+                    Sticker.Color(rawValue: r.string(6)) ?? .blue
+                ),
+                sort: SortOrder(type: SortType(rawValue: r.string(7)) ?? .manual, ascending: r.bool(8)),
+                showCompleted: r.bool(9),
+                createdAt: r.date(10)
             )
             state.lists[list.id] = list
         }
@@ -280,15 +290,18 @@ public final class Database {
     private func upsert(_ l: TaskList) throws {
         try run(
             """
-            INSERT INTO lists (id, title, group_id, position, is_inbox, theme, sort_type, sort_ascending, show_completed, created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?)
+            INSERT INTO lists (id, title, group_id, position, is_inbox, sticker_shape, sticker_color, sort_type,
+                               sort_ascending, show_completed, created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET
                 title=excluded.title, group_id=excluded.group_id, position=excluded.position,
-                is_inbox=excluded.is_inbox, theme=excluded.theme, sort_type=excluded.sort_type,
+                is_inbox=excluded.is_inbox, sticker_shape=excluded.sticker_shape,
+                sticker_color=excluded.sticker_color, sort_type=excluded.sort_type,
                 sort_ascending=excluded.sort_ascending, show_completed=excluded.show_completed
             """,
             [
-                .text(l.id), .text(l.title), .text(l.groupID), .real(l.position), .bool(l.isInbox), .text(l.theme),
+                .text(l.id), .text(l.title), .text(l.groupID), .real(l.position), .bool(l.isInbox),
+                .text(l.sticker.shape.rawValue), .text(l.sticker.color.rawValue),
                 .text(l.sort.type.rawValue), .bool(l.sort.ascending), .bool(l.showCompleted), .date(l.createdAt),
             ]
         )

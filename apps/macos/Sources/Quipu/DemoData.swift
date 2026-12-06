@@ -9,12 +9,10 @@ enum DemoData {
         store.settings.addNewTasksOnTop = false
         defer { store.settings.addNewTasksOnTop = wasOnTop }
 
-        let work = store.createList(title: "Work")
-        let home = store.createList(title: "Home")
-        store.setTheme("teal", for: .list(home))
+        let work = store.createList(title: "Work", sticker: Sticker(.heart, .pink))
+        let home = store.createList(title: "Home", sticker: Sticker(.circle, .sage))
         let group = store.createGroup(name: "Projects")
-        let launch = store.createList(title: "Launch plan", group: group)
-        store.setTheme("dawn", for: .list(launch))
+        let launch = store.createList(title: "Launch plan", group: group, sticker: Sticker(.star, .butter))
 
         let report = store.addTask(title: "Finish the quarterly report", to: .list(work))!
         store.toggleMyDay([report])

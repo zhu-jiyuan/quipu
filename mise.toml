@@ -39,7 +39,7 @@ run = "rm -rf .build"
 # apps/macos
 
 [tasks."macos:build"]
-description = "Build apps/macos/build/Todo With Me.app"
+description = "Build apps/macos/build/Quipu.app"
 dir = "apps/macos"
 run = "scripts/build-app.sh"
 
@@ -47,13 +47,13 @@ run = "scripts/build-app.sh"
 description = "Build and open the macOS app"
 depends = ["macos:build"]
 dir = "apps/macos"
-run = 'open "build/Todo With Me.app"'
+run = 'open "build/Quipu.app"'
 
 [tasks."macos:demo"]
 description = "Build and open the macOS app with sample data in build/demo-data"
 depends = ["macos:build"]
 dir = "apps/macos"
-run = 'open -n "build/Todo With Me.app" --args --data-dir "$PWD/build/demo-data" --seed-demo'
+run = 'open -n "build/Quipu.app" --args --data-dir "$PWD/build/demo-data" --seed-demo'
 
 [tasks."macos:self-test"]
 description = "Run the macOS end-to-end test; screenshots go to build/self-test"

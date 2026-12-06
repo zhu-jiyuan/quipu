@@ -36,7 +36,7 @@ public final class TodoStore {
         self.calendar = calendar
         self.state = try database?.load() ?? TodoState()
         if state.inbox == nil {
-            let inbox = TaskList(title: "Tasks", position: 0, isInbox: true, createdAt: now())
+            let inbox = TaskList(title: "Tasks", position: 0, isInbox: true, sticker: Sticker(.square, .blue), createdAt: now())
             mutate(recordUndo: false) { $0.lists[inbox.id] = inbox }
         }
     }
@@ -433,11 +433,14 @@ public final class TodoStore {
     }
 
     @discardableResult
-    public func createList(title: String, group: ID? = nil) -> ID {
+    /// Without a sticker, lists take the palette colours in turn so neighbours differ.
+    public func createList(title: String, group: ID? = nil, sticker: Sticker? = nil) -> ID {
+        let colors = Sticker.Color.allCases
         let list = TaskList(
             title: uniqueListTitle(title),
             groupID: group,
             position: nextSidebarPosition(group: group),
+            sticker: sticker ?? Sticker(.circle, colors[state.lists.count % colors.count]),
             createdAt: now()
         )
         mutate { $0.lists[list.id] = list }
@@ -495,12 +498,8 @@ public final class TodoStore {
         return id
     }
 
-    public func setTheme(_ theme: String, for container: Container) {
-        if case .list(let id) = container {
-            mutate { $0.lists[id]?.theme = theme }
-        } else if let key = container.smartKey {
-            settings.smartTheme[key] = theme
-        }
+    public func setSticker(_ sticker: Sticker, list id: ID) {
+        mutate { $0.lists[id]?.sticker = sticker }
     }
 
     public func setSort(_ sort: SortOrder, for container: Container) {

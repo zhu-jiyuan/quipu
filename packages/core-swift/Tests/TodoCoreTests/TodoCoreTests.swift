@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import TodoCore
 
@@ -385,7 +386,7 @@ private func parse(_ text: String) -> ParsedTitle {
             store.addStep(title: "步骤", task: id)
             store.addAttachment(Attachment(taskID: id, name: "a.pdf", size: 12, addedAt: monday))
             store.setSort(SortOrder(type: .alphabetical, ascending: false), for: .list(list))
-            store.setTheme("teal", for: .list(list))
+            store.setSticker(Sticker(.heart, .pink), list: list)
             expected = store.state
         }
         let reopened = try makeStore(try Database(path: path))
@@ -421,11 +422,149 @@ private func parse(_ text: String) -> ParsedTitle {
         #expect(loaded.steps.count == 1)
     }
 
+    @Test func listsFromTheFirstSchemaGetStickers() throws {
+        let path = tempDatabasePath()
+        var handle: OpaquePointer?
+        sqlite3_open(path, &handle)
+        sqlite3_exec(handle, """
+            CREATE TABLE list_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, position REAL NOT NULL,
+                is_expanded INTEGER NOT NULL);
+            CREATE TABLE lists (id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                group_id TEXT REFERENCES list_groups(id) ON DELETE SET NULL, position REAL NOT NULL,
+                is_inbox INTEGER NOT NULL, theme TEXT NOT NULL, sort_type TEXT NOT NULL,
+                sort_ascending INTEGER NOT NULL, show_completed INTEGER NOT NULL, created_at REAL NOT NULL);
+            CREATE TABLE tasks (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+                title TEXT NOT NULL, note TEXT NOT NULL, is_important INTEGER NOT NULL, completed_at REAL,
+                due_day TEXT, reminder_at REAL, recurrence TEXT, committed_day TEXT, committed_order REAL NOT NULL,
+                postponed_day TEXT, categories TEXT NOT NULL, position REAL NOT NULL, created_at REAL NOT NULL);
+            CREATE TABLE steps (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                title TEXT NOT NULL, is_completed INTEGER NOT NULL, position REAL NOT NULL);
+            CREATE TABLE attachments (id TEXT PRIMARY KEY,
+                task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, name TEXT NOT NULL,
+                size INTEGER NOT NULL, added_at REAL NOT NULL);
+            INSERT INTO lists VALUES ('inbox', 'Tasks', NULL, 0, 1, 'blue', 'manual', 1, 1, 0);
+            INSERT INTO lists VALUES ('work', 'Work', NULL, 1, 0, 'teal', 'manual', 1, 1, 0);
+            INSERT INTO tasks VALUES ('t', 'work', 'Keep me', '', 0, NULL, NULL, NULL, NULL, NULL, 0, NULL,
+                '[]', 0, 0);
+            PRAGMA user_version = 1;
+            """, nil, nil, nil)
+        sqlite3_close(handle)
+
+        let state = try Database(path: path).load()
+        #expect(state.lists["inbox"]?.sticker == Sticker(.square, .blue))
+        #expect(state.lists["work"]?.sticker == Sticker(.circle, .blue))
+        #expect(state.tasks["t"]?.title == "Keep me")
+    }
+
     @Test func settingsFromAnOlderVersionKeepDefaults() throws {
         let data = Data(#"{"playCompletionSound": false, "somethingRemoved": 1}"#.utf8)
         let settings = try JSONDecoder().decode(AppSettings.self, from: data)
         #expect(settings.playCompletionSound == false)
         #expect(settings.addNewTasksOnTop == true)
         #expect(settings.hiddenSmartLists == ["completed"])
+    }
+}
+
+@Suite struct ThemeFileTests {
+    @Test func ghosttyThemeKeepsItsColoursOnPlainPaper() {
+        let (theme, issues) = Theme.parse("""
+            # Solarized-ish
+            palette = 1=#dc322f
+            background = fdf6e3
+            foreground = "#657b83"
+            cursor-text = #fdf6e3
+            """)
+        #expect(issues.isEmpty)
+        #expect(theme.background == 0xFDF6E3)
+        #expect(theme.foreground == 0x657B83)
+        #expect(theme.color(.coral) == 0xDC322F)
+        #expect(theme.color(.sage) == Theme().color(.sage))
+        #expect(theme.paper == .plain)
+        #expect(theme.stickers == false)
+    }
+
+    @Test func badLinesAreSkippedWithTheirLineNumbers() {
+        let (theme, issues) = Theme.parse("""
+            background = #f4f2ec
+            cursor-color = #2f4f9
+            paper = squares
+            palette = 300=#ffffff
+            just words
+            stickers = yes
+            paper-size = 16
+            """)
+        #expect(issues.map(\.line) == [2, 3, 4, 5, 6])
+        #expect(issues[0].problem == .invalidColor)
+        #expect(issues[1].problem == .invalidChoice(["grid", "dot", "ruled", "plain"]))
+        #expect(issues[2].problem == .invalidPalette)
+        #expect(issues[3].problem == .notKeyValue)
+        #expect(issues[4].problem == .invalidBool)
+        #expect(theme.cursorColor == Theme().cursorColor)
+        #expect(theme.paperSize == 16)
+    }
+
+    @Test func builtInThemesParseCleanly() {
+        for builtIn in BuiltInTheme.all {
+            #expect(Theme.parse(builtIn.text).1.isEmpty, "\(builtIn.name)")
+        }
+        let journal = Theme.parse(BuiltInTheme.journal.text).0
+        #expect(journal.paper == .grid)
+        #expect(journal.stickers)
+        #expect(!journal.isDark)
+        #expect(journal.accent == journal.cursorColor)
+    }
+
+    @Test func accentReadsOnDarkPaperWithoutACursorColour() {
+        let theme = Theme.parse("background = #1e1e2e\nforeground = #cdd6f4").0
+        #expect(theme.cursorColor.contrast(with: theme.background) < 4.5)
+        #expect(theme.accent.contrast(with: theme.background) >= 4.5)
+        #expect(theme.accent != theme.foreground)
+    }
+
+    @Test func darkBackgroundIsDark() {
+        #expect(Theme.parse("background = #1e1e2e").0.isDark)
+    }
+
+    @Test func configReadsThemesAndFontLists() {
+        let (config, issues) = AppearanceConfig.parse("""
+            theme = light:Journal,dark:My Night
+            font-family = JetBrains Mono
+            font-family = PingFang SC
+            title-font-family = Gaegu
+            font-size = 14
+            """)
+        #expect(issues.isEmpty)
+        #expect(config.themeName(dark: false) == "Journal")
+        #expect(config.themeName(dark: true) == "My Night")
+        #expect(config.fontFamilies == ["JetBrains Mono", "PingFang SC"])
+        #expect(config.titleFontFamilies == ["Gaegu"])
+        #expect(config.fontSize == 14)
+        #expect(AppearanceConfig.parse("theme = Notebook Paper").0.themeName(dark: true) == "Notebook Paper")
+        #expect(AppearanceConfig.parse("font-family = A\nfont-family =").0.fontFamilies.isEmpty)
+        #expect(AppearanceConfig.parse("theme = light:").1.first?.problem == .invalidTheme)
+    }
+
+    @Test func settingTheThemeKeepsTheRestOfTheFile() {
+        let text = "# mine\nfont-size = 15\ntheme = Journal\n"
+        #expect(AppearanceConfig.setting(theme: "Notebook Paper", dark: false, in: text)
+            == "# mine\nfont-size = 15\ntheme = Notebook Paper\n")
+        #expect(AppearanceConfig.setting(theme: "Journal", dark: false, in: "font-size = 15\n")
+            == "font-size = 15\ntheme = Journal\n")
+        #expect(AppearanceConfig.setting(theme: "Night", dark: true, in: "theme = light:Journal,dark:Old\n")
+            == "theme = light:Journal,dark:Night\n")
+    }
+
+    @Test func listsTakeStickerColoursInTurn() throws {
+        let store = try makeStore()
+        let a = store.createList(title: "A")
+        let b = store.createList(title: "B")
+        let c = store.createList(title: "C", sticker: Sticker(.star, .coral))
+        #expect(store.state.inbox?.sticker == Sticker(.square, .blue))
+        #expect(store.state.lists[a]?.sticker.color != store.state.lists[b]?.sticker.color)
+        #expect(store.state.lists[c]?.sticker == Sticker(.star, .coral))
+        store.setSticker(Sticker(.cloud, .sage), list: a)
+        #expect(store.state.lists[a]?.sticker == Sticker(.cloud, .sage))
+        store.undo()
+        #expect(store.state.lists[a]?.sticker.shape == .circle)
     }
 }

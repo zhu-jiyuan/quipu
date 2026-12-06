@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "TodoWithMe",
+    name: "Quipu",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "TodoWithMe", targets: ["TodoWithMe"]),
+        .executable(name: "Quipu", targets: ["Quipu"]),
     ],
     dependencies: [
         .package(path: "../../packages/core-swift"),
     ],
     targets: [
         .executableTarget(
-            name: "TodoWithMe",
+            name: "Quipu",
             dependencies: [.product(name: "TodoCore", package: "core-swift")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

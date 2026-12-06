@@ -108,8 +108,11 @@ final class QuickAddController {
 
     private static var shared: QuickAddController?
 
-    init(model: AppModel) {
+    private let themes: ThemeStore
+
+    init(model: AppModel, themes: ThemeStore) {
         self.model = model
+        self.themes = themes
         Self.shared = self
         registerHotKey()
     }
@@ -144,7 +147,8 @@ final class QuickAddController {
     func show() {
         let panel = panel ?? makePanel()
         self.panel = panel
-        panel.contentView = NSHostingView(rootView: QuickAddView(model: model, close: { [weak self] in self?.close() }))
+        panel.contentView = NSHostingView(rootView: QuickAddView(model: model, close: { [weak self] in self?.close() })
+            .journal(themes.journal))
         panel.center()
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -186,13 +190,16 @@ private struct QuickAddView: View {
     @State private var text = ""
     @State private var listID: ID?
     @FocusState private var focused: Bool
+    @Environment(\.journal) private var journal
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "plus").foregroundStyle(.secondary)
+            Circle()
+                .strokeBorder(journal.ink, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2.4]))
+                .frame(width: 20, height: 20)
             TextField(L("What would you like to do?"), text: $text)
                 .textFieldStyle(.plain)
-                .font(.title3)
+                .font(journal.title(19))
                 .focused($focused)
                 .onSubmit(submit)
                 .onExitCommand(perform: close)
@@ -207,7 +214,7 @@ private struct QuickAddView: View {
         }
         .padding(.horizontal, 16)
         .frame(width: 520, height: 64)
-        .background(VisualEffectBackground(material: .popover))
+        .background(journal.card)
         .onAppear {
             listID = model.store.state.inbox?.id
             focused = true

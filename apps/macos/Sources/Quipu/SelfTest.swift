@@ -4,7 +4,7 @@ import TodoCore
 
 #if DEBUG
 
-/// End-to-end test that runs inside a debug build: `TodoWithMe --self-test OUTDIR --data-dir EMPTYDIR`.
+/// End-to-end test that runs inside a debug build: `Quipu --self-test OUTDIR --data-dir EMPTYDIR`.
 ///
 /// It posts real mouse and key events to the app's own window and finds controls through `testID`, so it
 /// exercises hit testing, focus and menus without needing any system permission. Screenshots go to
@@ -57,6 +57,7 @@ final class SelfTest {
         await detailPane()
         await navigation()
         await undoAndRedo()
+        await deletingWithUndo()
         await lists()
         await search()
         await suggestions()
@@ -76,7 +77,9 @@ final class SelfTest {
         check("task added in My Day joins My Day", milk?.committedDay == store.today)
         check("add field clears after submit", text("add-task-field")?.isEmpty ?? false)
 
+        check("plain text shows no date chips", !exists("add-task-chips"))
         await type("周五下午3点交报告 #work")
+        check("a recognised date shows as a chip while typing", exists("add-task-chips"))
         await pressReturn()
         let report = task(titled: "交报告")
         check("Chinese date is parsed from the title", report?.reminderAt != nil && report?.dueDay != nil)
@@ -88,12 +91,41 @@ final class SelfTest {
         await snapshot("01-my-day")
     }
 
+    private func deletingWithUndo() async {
+        await click("add-task-field")
+        await type("Throwaway")
+        await pressReturn()
+        guard let id = task(titled: "Throwaway")?.id else { return check("task to delete exists", false) }
+        model.deleteTasks([id])
+        await pause(0.4)
+        check("deleting shows a toast", exists("toast"))
+        await snapshot("11-toast")
+        await click("toast-undo")
+        check("the toast's Undo brings the task back", store.state.tasks[id] != nil)
+        await pause(0.4)
+        check("the toast goes away after Undo", !exists("toast"))
+        model.deleteTasks([id])
+        await pause(0.4)
+        await click("add-task-field")
+        await type("Another")
+        await pressReturn()
+        await pause(0.4)
+        check("a later change takes the toast away", !exists("toast"))
+        if let other = task(titled: "Another")?.id { store.deleteTasks([other]) }
+    }
+
     private func completingAndStarring() async {
         await click("complete-Buy milk")
+        check("a ticked task waits a moment before it moves", task(titled: "Buy milk")?.isCompleted == false)
+        await pause(0.6)
         check("clicking the circle completes the task", task(titled: "Buy milk")?.isCompleted == true)
         check("clicking the circle does not select the row", model.selectedTasks.isEmpty)
         await click("complete-Buy milk")
         check("clicking again reopens it", task(titled: "Buy milk")?.isCompleted == false)
+        await click("complete-Buy milk")
+        await click("complete-Buy milk")
+        await pause(0.6)
+        check("a second click during the moment takes the tick back", task(titled: "Buy milk")?.isCompleted == false)
         await click("star-Buy milk")
         check("clicking the star marks it important", task(titled: "Buy milk")?.isImportant == true)
     }
@@ -173,12 +205,15 @@ final class SelfTest {
 
     private func lists() async {
         await click("new-list")
-        check("New list opens rename", exists("rename-field"))
+        check("New list opens the sticker card", exists("new-list-name"))
         await type("Reading")
+        await snapshot("06a-new-list")
         await pressReturn()
         let list = store.state.lists.values.first { $0.title == "Reading" }
         check("new list takes the typed name", list != nil)
+        check("new list card closes", !exists("new-list-name"))
         check("new list is selected", list.map { model.selection == .list($0.id) } ?? false)
+        await snapshot("06b-empty-list")
 
         await click("add-task-field")
         await type("Read a novel")
@@ -186,6 +221,7 @@ final class SelfTest {
         check("task lands in the selected list", task(titled: "Read a novel")?.listID == list?.id)
 
         await click("complete-Read a novel")
+        await pause(0.6)
         check("completed section appears", exists("section-\(L("Completed"))"))
         await click("section-\(L("Completed"))")
         check("completed section collapses", !exists("task-title-Read a novel"))
@@ -283,10 +319,24 @@ final class SelfTest {
     }
 
     private func appearance() async {
-        NSApp.appearance = NSAppearance(named: .darkAqua)
-        await pause()
-        await snapshot("09-dark")
-        NSApp.appearance = nil
+        let config = model.dataDirectory.appendingPathComponent("config")
+        let night = model.dataDirectory.appendingPathComponent("themes/Night")
+        try? """
+            background = #1e1e2e
+            foreground = #cdd6f4
+            selection-background = #313244
+            sticker-border = #45475a
+            paper = dot
+            paper-line-color = #45475a
+            stickers = true
+            """.write(to: night, atomically: true, encoding: .utf8)
+        try? "theme = Night\n".write(to: config, atomically: true, encoding: .utf8)
+        await pause(1.8)
+        check("saving the config switches to a dark theme file", NSApp.appearance?.name == .darkAqua)
+        await snapshot("09-theme-night")
+        try? "theme = Journal\n".write(to: config, atomically: true, encoding: .utf8)
+        await pause(1.8)
+        check("and back to Journal", NSApp.appearance?.name == .aqua)
         await click("sidebar-all")
         model.setMinified(true)
         await pause(0.8)

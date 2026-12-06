@@ -4,6 +4,7 @@ import TodoCore
 /// The My Day planning pane: tasks worth considering today, grouped by why they are suggested.
 struct SuggestionsView: View {
     @Bindable var model: AppModel
+    @Environment(\.journal) private var journal
 
     private var store: TodoStore { model.store }
 
@@ -11,12 +12,12 @@ struct SuggestionsView: View {
         let sections = model.queries.suggestions()
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(greeting).font(.title3).fontWeight(.semibold)
+                Text(greeting).font(journal.title(24))
                 Text(L(sections.isEmpty
                     ? "Tasks you may not have had a chance to finish show up here."
                     : "Here are some suggestions for what to focus on today"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(journal.small)
+                    .foregroundStyle(journal.muted)
             }
             .padding(.horizontal, 14)
             .padding(.top, 36)
@@ -26,9 +27,8 @@ struct SuggestionsView: View {
                     ForEach(sections) { section in
                         if let title = sectionTitle(section.kind, store: store) {
                             Text(title)
-                                .font(.caption)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(.secondary)
+                                .font(journal.title(16))
+                                .foregroundStyle(journal.muted)
                                 .padding(.top, 10)
                                 .testID("suggestion-section-\(title)")
                         }
@@ -40,7 +40,6 @@ struct SuggestionsView: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color(nsColor: .windowBackgroundColor))
         .testID("suggestions-pane")
     }
 
@@ -49,15 +48,15 @@ struct SuggestionsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.title).lineLimit(2)
                 if let list = store.state.lists[task.listID] {
-                    Text(model.displayTitle(list)).font(.caption).foregroundStyle(.secondary)
+                    Text(model.displayTitle(list)).font(journal.small).foregroundStyle(journal.muted)
                 }
             }
             Spacer(minLength: 4)
             Button {
                 store.toggleMyDay([task.id])
             } label: {
-                Image(systemName: "plus")
-                    .frame(width: 24, height: 24)
+                IconSticker(symbol: "plus", color: .butter, size: 24, tilt: stickerTilt(task.id, range: 6))
+                    .frame(width: 30, height: 30)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -66,7 +65,8 @@ struct SuggestionsView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+        .labelSticker(cornerRadius: 10)
+        .padding(.vertical, 2)
     }
 
     private var greeting: String {

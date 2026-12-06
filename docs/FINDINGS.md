@@ -45,6 +45,15 @@ Judgement calls, where the metadata names a feature but not its exact rule:
 - Completing a repeating task keeps it completed and creates the next one with its steps unticked.
 - Default on/off for settings, and the placement of the add-task bar at the bottom of the pane.
 - The visual layout comes from class structure and familiarity with the app, not a pixel comparison.
+- Ticking a task from its row waits 0.6 s before it moves to Completed; a second click in that time
+  takes the tick back. Deleting shows a toast with Undo for 5 s, which goes as soon as anything else
+  changes, since its Undo would then undo the wrong thing.
+
+Deliberate departures:
+
+- The look is this app's own: a paper journal with die-cut stickers, not the original's photo and
+  gradient list backgrounds. Per-list themes are gone. Each list has a sticker (shape and colour)
+  instead, and the whole app follows one theme file (see `apps/macos/README.md`).
 
 ## Left out
 

@@ -1,34 +1,78 @@
-// Draws the app icon: a white check on a blue-to-teal rounded square. Usage: swift make-icon.swift OUT.iconset
+// Draws the app icon: a hand counting the knots on a hanging cord, as people kept records before writing.
+// Ink lines over a clay circle on paper. Usage: swift make-icon.swift OUT.iconset
 import AppKit
 
 let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+
+// On a 1024 canvas with y pointing down, as in the design file. Each line runs smoothly through its points.
+let cord: [CGPoint] = [
+    (628, 40), (628, 180), (628, 229), (636, 323), (674, 340), (706, 306), (680, 266), (632, 285), (615, 321),
+    (624, 376), (628, 399), (636, 493), (674, 510), (706, 476), (680, 436), (632, 455), (615, 491), (624, 546),
+    (628, 569), (636, 663), (674, 680), (706, 646), (680, 606), (632, 625), (615, 661), (624, 716), (628, 800),
+].map { CGPoint(x: $0.0, y: $0.1) }
+let hand: [CGPoint] = [
+    (-68, 820), (161, 665), (245, 598), (253, 533), (280, 463), (318, 458), (327, 512), (325, 572), (425, 512),
+    (522, 450), (575, 435), (595, 453), (572, 497), (477, 564), (432, 601), (476, 645), (468, 696), (420, 708),
+    (390, 658), (412, 727), (387, 768), (339, 769), (314, 716), (326, 781), (298, 811), (255, 805), (239, 770),
+    (180, 824), (14, 940),
+].map { CGPoint(x: $0.0, y: $0.1) }
+
+func color(_ hex: UInt32) -> CGColor {
+    CGColor(
+        srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+        blue: CGFloat(hex & 0xFF) / 255, alpha: 1
+    )
+}
+
+/// Catmull-Rom through every point, written as cubic Béziers.
+func smooth(_ points: [CGPoint]) -> CGPath {
+    let p = [points[0]] + points + [points[points.count - 1]]
+    let path = CGMutablePath()
+    path.move(to: points[0])
+    for i in 1..<p.count - 2 {
+        path.addCurve(
+            to: p[i + 1],
+            control1: CGPoint(x: p[i].x + (p[i + 1].x - p[i - 1].x) / 6, y: p[i].y + (p[i + 1].y - p[i - 1].y) / 6),
+            control2: CGPoint(x: p[i + 1].x - (p[i + 2].x - p[i].x) / 6, y: p[i + 1].y - (p[i + 2].y - p[i].y) / 6)
+        )
+    }
+    return path
+}
 
 func render(pixels: Int) -> Data {
     let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8, samplesPerPixel: 4,
         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
     )!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    let size = CGFloat(pixels)
-    let inset = size * 0.1
-    let square = NSRect(x: inset, y: inset, width: size - 2 * inset, height: size - 2 * inset)
-    let shape = NSBezierPath(roundedRect: square, xRadius: size * 0.18, yRadius: size * 0.18)
-    NSGradient(
-        starting: NSColor(red: 0.09, green: 0.42, blue: 0.86, alpha: 1),
-        ending: NSColor(red: 0.13, green: 0.74, blue: 0.70, alpha: 1)
-    )!.draw(in: shape, angle: -55)
-    let check = NSBezierPath()
-    check.move(to: NSPoint(x: size * 0.30, y: size * 0.50))
-    check.line(to: NSPoint(x: size * 0.45, y: size * 0.35))
-    check.line(to: NSPoint(x: size * 0.71, y: size * 0.65))
-    check.lineWidth = size * 0.085
-    check.lineCapStyle = .round
-    check.lineJoinStyle = .round
-    NSColor.white.setStroke()
-    check.stroke()
-    NSGraphicsContext.restoreGraphicsState()
+    let context = NSGraphicsContext(bitmapImageRep: rep)!.cgContext
+    let scale = CGFloat(pixels) / 1024
+    context.translateBy(x: 0, y: CGFloat(pixels))
+    context.scaleBy(x: scale, y: -scale)
+
+    let body = CGPath(
+        roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 185, cornerHeight: 185, transform: nil
+    )
+    context.saveGState()
+    // Shadow offsets are in pixels, not affected by the scale above.
+    context.setShadow(offset: CGSize(width: 0, height: -12 * scale), blur: 28 * scale, color: CGColor(gray: 0, alpha: 0.25))
+    context.addPath(body)
+    context.setFillColor(color(0xF4F2EC))
+    context.fillPath()
+    context.restoreGState()
+
+    context.addPath(body)
+    context.clip()
+    context.setFillColor(color(0xE6C4AE))
+    context.fillEllipse(in: CGRect(x: 640 - 248, y: 480 - 248, width: 496, height: 496))
+    context.setStrokeColor(color(0x1D1B18))
+    context.setLineCap(.round)
+    context.setLineJoin(.round)
+    for (line, width) in [(cord, 26.0), (hand, 28.0)] {
+        context.addPath(smooth(line))
+        context.setLineWidth(width)
+        context.strokePath()
+    }
     return rep.representation(using: .png, properties: [:])!
 }
 

@@ -39,7 +39,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var badge = BadgeMode.myDay
     public var hiddenSmartLists: Set<String> = ["completed"]
     public var smartSort: [String: SortOrder] = [:]
-    public var smartTheme: [String: String] = [:]
     public var smartShowCompleted: [String: Bool] = [:]
     public var plannedFilter = PlannedFilter.all
 
@@ -66,7 +65,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
         badge = read(.badge, d.badge)
         hiddenSmartLists = read(.hiddenSmartLists, d.hiddenSmartLists)
         smartSort = read(.smartSort, d.smartSort)
-        smartTheme = read(.smartTheme, d.smartTheme)
         smartShowCompleted = read(.smartShowCompleted, d.smartShowCompleted)
         plannedFilter = read(.plannedFilter, d.plannedFilter)
     }
