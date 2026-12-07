@@ -18,7 +18,7 @@ private func makeStore(_ database: Database? = nil, settings: AppSettings = AppS
     try TodoStore(database: database, settings: settings, now: { monday }, calendar: utc)
 }
 
-private func parse(_ text: String) -> ParsedTitle {
+private func parse(_ text: String) -> TaskDraft {
     DateParser(now: monday, calendar: utc).parse(text)
 }
 
@@ -92,6 +92,91 @@ private func parse(_ text: String) -> ParsedTitle {
         let r = parse("Feb 30 party")
         #expect(r.dueDay == nil)
     }
+
+    @Test func spansPointAtTheWordsThatWereRead() {
+        let input = "Submit report by Friday 3pm #work"
+        let r = parse(input)
+        #expect(r.spans.map(\.text) == ["by Friday", "3pm", "#work"])
+        #expect(r.spans.map(\.field) == [.day, .time, .category])
+        #expect(r.spans.allSatisfy { (input as NSString).substring(with: $0.range) == $0.text })
+        let chinese = "周五下午3点交报告"
+        #expect(parse(chinese).spans.map { (chinese as NSString).substring(with: $0.range) } == ["周五", "下午3点"])
+    }
+
+    @Test func ignoredPhrasesStayInTheTitle() {
+        let r = DateParser(now: monday, calendar: utc).parse("读《周五》这本书", ignoring: ["周五"])
+        #expect(r.title == "读《周五》这本书")
+        #expect(r.dueDay == nil)
+        #expect(r.spans.isEmpty)
+        let partly = DateParser(now: monday, calendar: utc).parse("Read Friday notes at 9pm", ignoring: ["Friday"])
+        #expect(partly.title == "Read Friday notes")
+        #expect(partly.reminderAt == today.date(calendar: utc, hour: 21))
+    }
+
+    @Test func moreWaysToSayADay() {
+        #expect(parse("交报告 12/25").dueDay == Day(year: 2026, month: 12, day: 25))
+        #expect(parse("交报告 12/25").title == "交报告")
+        #expect(parse("25号交房租").dueDay == Day(year: 2026, month: 11, day: 25))
+        #expect(parse("1号交房租").dueDay == Day(year: 2026, month: 12, day: 1))
+        #expect(parse("Pay rent on the 1st").dueDay == Day(year: 2026, month: 12, day: 1))
+        #expect(parse("周末去爬山").dueDay == Day(year: 2026, month: 11, day: 7))
+        #expect(parse("下周末去爬山").dueDay == Day(year: 2026, month: 11, day: 14))
+        #expect(parse("Hike this weekend").dueDay == Day(year: 2026, month: 11, day: 7))
+        #expect(parse("Report end of month").dueDay == Day(year: 2026, month: 11, day: 30))
+        #expect(parse("下个月体检").dueDay == Day(year: 2026, month: 12, day: 1))
+        #expect(parse("下个月5号体检").dueDay == Day(year: 2026, month: 12, day: 5))
+    }
+
+    @Test func beforeWordsGoWithTheDate() {
+        #expect(parse("月底前交报告").title == "交报告")
+        #expect(parse("下周三之前把报告交给老王").title == "把报告交给老王")
+    }
+}
+
+@Suite struct DraftingPromptTests {
+    let home = newID()
+    var prompt: DraftingPrompt { DraftingPrompt(now: monday, calendar: utc, lists: [("Tasks", newID()), ("Home", home)]) }
+
+    @Test func instructionsCarryTodayAndTheLists() {
+        #expect(prompt.instructions.contains("It is 10:00 on Monday 2026-11-02."))
+        #expect(prompt.instructions.contains("This week: Mon 2026-11-02 (today), Tue 2026-11-03,"))
+        #expect(prompt.instructions.contains("Next week: Mon 2026-11-09,"))
+        #expect(prompt.instructions.contains("The week after: Mon 2026-11-16, Tue 2026-11-17, Wed 2026-11-18, Thu 2026-11-19, Fri 2026-11-20, Sat 2026-11-21, Sun 2026-11-22."))
+        #expect(prompt.instructions.contains("Their lists: Tasks, Home."))
+        let item = (prompt.schema["properties"] as! [String: Any])["tasks"] as! [String: Any]
+        let list = ((item["items"] as! [String: Any])["properties"] as! [String: Any])["list"] as! [String: Any]
+        #expect((list["enum"] as! [Any]).count == 3)
+        #expect(JSONSerialization.isValidJSONObject(prompt.schema))
+    }
+
+    @Test func answersBecomeDrafts() throws {
+        let answer = #"""
+            {"tasks": [
+              {"title": " 交水电费 ", "due": null, "remind": null,
+               "repeat": {"unit": "week", "interval": 2, "weekdays": ["sun"]},
+               "list": "Home", "steps": [], "important": false, "tags": ["#bills"], "note": ""},
+              {"title": "Standup", "due": null, "remind": "2026-11-03T10:00", "repeat": null,
+               "list": "Nope", "steps": ["Notes", " "], "important": true, "tags": [], "note": " Room 4 "},
+              {"title": "  ", "due": "2026-11-05", "remind": null, "repeat": null,
+               "list": null, "steps": [], "important": false, "tags": [], "note": ""},
+              {"title": "Odd", "due": "2026-02-30", "remind": null,
+               "repeat": {"unit": "fortnight", "interval": 1, "weekdays": []},
+               "list": null, "steps": [], "important": false, "tags": [], "note": ""}
+            ]}
+            """#
+        let drafts = try prompt.drafts(fromJSON: Data(answer.utf8))
+        #expect(drafts.map(\.title) == ["交水电费", "Standup", "Odd"])
+        #expect(drafts[0].recurrence == Recurrence(unit: .week, interval: 2, weekdays: [1]))
+        #expect(drafts[0].dueDay == today)
+        #expect(drafts[0].listID == home)
+        #expect(drafts[0].categories == ["bills"])
+        #expect(drafts[1].reminderAt == Day(year: 2026, month: 11, day: 3).date(calendar: utc, hour: 10))
+        #expect(drafts[1].dueDay == Day(year: 2026, month: 11, day: 3))
+        #expect(drafts[1].listID == nil)
+        #expect(drafts[1].steps == ["Notes"])
+        #expect(drafts[1].isImportant && drafts[1].note == "Room 4")
+        #expect(drafts[2].dueDay == nil && drafts[2].recurrence == nil)
+    }
 }
 
 @Suite struct RecurrenceTests {
@@ -117,6 +202,24 @@ private func parse(_ text: String) -> ParsedTitle {
 }
 
 @Suite struct StoreTests {
+    @Test func draftsAddInOrderAsOneStep() throws {
+        let store = try makeStore()
+        let list = store.createList(title: "Home")
+        let ids = store.addTasks([
+            TaskDraft(title: "Shop", steps: ["Milk", "Eggs"]),
+            TaskDraft(title: "Call mum", note: "8pm"),
+            TaskDraft(title: "Elsewhere", listID: store.state.inbox!.id, isImportant: true),
+        ], to: .list(list))
+        #expect(ids.map { store.state.tasks[$0]!.title } == ["Shop", "Call mum", "Elsewhere"])
+        #expect(store.queries.sections(for: .list(list)).flatMap(\.tasks).map(\.title) == ["Shop", "Call mum"])
+        #expect(store.state.steps(of: ids[0]).map(\.title) == ["Milk", "Eggs"])
+        #expect(store.state.tasks[ids[1]]?.note == "8pm")
+        #expect(store.state.tasks[ids[2]]?.listID == store.state.inbox!.id)
+        #expect(store.state.tasks[ids[2]]?.isImportant == true)
+        store.undo()
+        #expect(store.state.tasks.isEmpty)
+    }
+
     @Test func containerShapesTheNewTask() throws {
         let store = try makeStore()
         let day = store.addTask(title: "a", to: .myDay)!

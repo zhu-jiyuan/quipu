@@ -55,6 +55,11 @@ depends = ["macos:build"]
 dir = "apps/macos"
 run = 'open -n "build/Quipu.app" --args --data-dir "$PWD/build/demo-data" --seed-demo'
 
+[tasks."macos:dev"]
+description = "Run a debug build with sample data in build/demo-data; OPENAI_API_KEY from mise.local.toml"
+dir = "apps/macos"
+run = 'swift build --product Quipu && "$(swift build --show-bin-path)/Quipu" --data-dir "$PWD/build/demo-data" --seed-demo'
+
 [tasks."macos:self-test"]
 description = "Run the macOS end-to-end test; screenshots go to build/self-test"
 dir = "apps/macos"

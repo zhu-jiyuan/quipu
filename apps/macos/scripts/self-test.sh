@@ -12,4 +12,5 @@ trap 'rm -rf "$data"' EXIT
 rm -rf "$out"
 
 swift build --product Quipu
-"$(swift build --show-bin-path)/Quipu" --self-test "$out" --data-dir "$data" --seed-demo "$@"
+# The scenario starts without a key.
+env -u OPENAI_API_KEY "$(swift build --show-bin-path)/Quipu" --self-test "$out" --data-dir "$data" --seed-demo "$@"

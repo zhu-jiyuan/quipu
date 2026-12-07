@@ -2,8 +2,15 @@ import SwiftUI
 import TodoCore
 
 struct SettingsView: View {
+    let model: AppModel
     @Bindable var store: TodoStore
     let themes: ThemeStore
+
+    init(model: AppModel, themes: ThemeStore) {
+        self.model = model
+        store = model.store
+        self.themes = themes
+    }
 
     var body: some View {
         TabView {
@@ -27,6 +34,7 @@ struct SettingsView: View {
                 Toggle(L("Remove dates and times from task titles once recognized"), isOn: $store.settings.removeDateText)
                     .disabled(!store.settings.recognizeDates)
             }
+            AISettings(model: model)
             Section {
                 Toggle(L("Play completion sound"), isOn: $store.settings.playCompletionSound)
                 Toggle(L("Confirm before deleting"), isOn: $store.settings.confirmBeforeDeleting)
@@ -75,6 +83,55 @@ struct SettingsView: View {
 }
 
 /// Themes are files: pick one here, or edit the files with any editor and watch the window follow.
+/// The key, and a model from those the key can use.
+private struct AISettings: View {
+    let model: AppModel
+    @State private var models: [String] = []
+    @State private var failure: String?
+    @Environment(\.journal) private var journal
+
+    var body: some View {
+        @Bindable var store = model.store
+        Section(L("AI")) {
+            SecureField(L("OpenAI API key"), text: $store.settings.openAIKey)
+            Picker(L("Model"), selection: $store.settings.openAIModel) {
+                Text(String(format: L("Default (%@)"), OpenAIDrafter.defaultModel)).tag("")
+                ForEach(choices, id: \.self) { Text($0).tag($0) }
+            }
+            .disabled(!model.canDraftWithAI)
+            if let failure {
+                Text(failure).font(.caption).foregroundStyle(journal.alert)
+            }
+            Text(L("Type or paste a longer text in the add field and press ⌘↩ to split it into tasks. Only then is that text sent to OpenAI."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .task(id: model.openAIKey) { await loadModels() }
+    }
+
+    /// The chosen model stays listed when the list cannot be fetched.
+    private var choices: [String] {
+        let chosen = model.store.settings.openAIModel
+        return chosen.isEmpty || models.contains(chosen) ? models : [chosen] + models
+    }
+
+    private func loadModels() async {
+        failure = nil
+        guard model.canDraftWithAI else {
+            models = []
+            return
+        }
+        // Waits for a key being typed to settle.
+        try? await Task.sleep(for: .milliseconds(400))
+        guard !Task.isCancelled else { return }
+        do {
+            models = try await model.openAIModels()
+        } catch {
+            if !Task.isCancelled { failure = error.localizedDescription }
+        }
+    }
+}
+
 private struct AppearanceSettings: View {
     let themes: ThemeStore
     @Environment(\.journal) private var journal

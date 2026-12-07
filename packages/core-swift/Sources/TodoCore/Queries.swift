@@ -41,6 +41,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var smartSort: [String: SortOrder] = [:]
     public var smartShowCompleted: [String: Bool] = [:]
     public var plannedFilter = PlannedFilter.all
+    /// Empty leaves AI drafting off. Kept with the settings, out of the database and the undo history.
+    public var openAIKey = ""
+    /// Empty uses the app's default model.
+    public var openAIModel = ""
 
     public init() {}
 
@@ -67,6 +71,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         smartSort = read(.smartSort, d.smartSort)
         smartShowCompleted = read(.smartShowCompleted, d.smartShowCompleted)
         plannedFilter = read(.plannedFilter, d.plannedFilter)
+        openAIKey = read(.openAIKey, d.openAIKey)
+        openAIModel = read(.openAIModel, d.openAIModel)
     }
 }
 

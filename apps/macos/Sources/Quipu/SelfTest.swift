@@ -58,6 +58,7 @@ final class SelfTest {
         await navigation()
         await undoAndRedo()
         await deletingWithUndo()
+        await draftingWithAI()
         await lists()
         await search()
         await suggestions()
@@ -84,6 +85,17 @@ final class SelfTest {
         let report = task(titled: "交报告")
         check("Chinese date is parsed from the title", report?.reminderAt != nil && report?.dueDay != nil)
         check("#tag becomes a category", report?.categories == ["work"])
+
+        await type("Read Friday notes")
+        check("a recognised day shows as a chip", exists("chip-day"))
+        await snapshot("01a-chips")
+        await click("chip-day")
+        check("the chip's ✕ takes the date back", !exists("add-task-chips"))
+        await click("add-task-field")
+        await pressReturn()
+        let notes = task(titled: "Read Friday notes")
+        check("a date taken back stays in the title", notes != nil && notes?.dueDay == nil)
+        if let notes { store.deleteTasks([notes.id]) }
 
         await type("Water plants every 3 days")
         await pressReturn()
@@ -112,6 +124,107 @@ final class SelfTest {
         await pause(0.4)
         check("a later change takes the toast away", !exists("toast"))
         if let other = task(titled: "Another")?.id { store.deleteTasks([other]) }
+    }
+
+    private func draftingWithAI() async {
+        await click("sidebar-myDay")
+        let transport = model.aiTransport
+        var sent: [URLRequest] = []
+        let tomorrow = store.today.adding(days: 1, calendar: store.calendar).description
+        let answer: [String: Any] = ["tasks": [
+            ["title": "去超市买东西", "due": tomorrow, "remind": NSNull(), "repeat": NSNull(), "list": NSNull(),
+             "steps": ["牛奶", "鸡蛋"], "important": false, "tags": [], "note": ""],
+            ["title": "和设计组开会", "due": tomorrow, "remind": tomorrow + "T15:00", "repeat": NSNull(), "list": "Work",
+             "steps": [], "important": false, "tags": [], "note": ""],
+            ["title": "交水电费", "due": NSNull(), "remind": NSNull(), "repeat": ["unit": "month", "interval": 1, "weekdays": []],
+             "list": NSNull(), "steps": [], "important": true, "tags": [], "note": ""],
+        ]]
+        let reply = String(data: try! JSONSerialization.data(withJSONObject: answer), encoding: .utf8)!
+        let envelope = try! JSONSerialization.data(withJSONObject: [
+            "output": [["type": "message", "content": [["type": "output_text", "text": reply]]]],
+        ])
+        let catalog = try! JSONSerialization.data(withJSONObject: ["data": [
+            ["id": "gpt-4o-mini", "created": 1], ["id": "gpt-6-luna", "created": 3], ["id": "gpt-6-luna-2026-09-22", "created": 3],
+            ["id": "gpt-realtime", "created": 4], ["id": "o3", "created": 2], ["id": "text-embedding-3-small", "created": 2],
+            ["id": "whisper-1", "created": 2], ["id": "gpt-image-2", "created": 5],
+        ]])
+        // Like the API, gpt-4o-mini refuses the reasoning setting.
+        let refusal = try! JSONSerialization.data(withJSONObject: ["error": [
+            "message": "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+            "param": "reasoning.effort", "code": "unsupported_parameter",
+        ]])
+        model.aiTransport = { request in
+            let body = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let reply: (Data, Int)
+            if request.url?.lastPathComponent == "models" {
+                reply = (catalog, 200)
+            } else {
+                sent.append(request)
+                if body.contains("gpt-4o-mini") && body.contains("reasoning") {
+                    reply = (refusal, 400)
+                } else {
+                    try await Task.sleep(for: .milliseconds(300))
+                    reply = (envelope, 200)
+                }
+            }
+            return (reply.0, HTTPURLResponse(url: request.url!, statusCode: reply.1, httpVersion: nil, headerFields: nil)!)
+        }
+        defer {
+            model.aiTransport = transport
+            store.settings.openAIKey = ""
+            store.settings.openAIModel = ""
+        }
+
+        await click("add-task-field")
+        await type("明天去超市买牛奶和鸡蛋，周五下午3点和设计组开会，每月交水电费")
+        check("without a key there is no AI button", !exists("add-task-ai"))
+        store.settings.openAIKey = "test-key"
+        await pause()
+        check("with a key the AI button shows", exists("add-task-ai"))
+        check("the default model is used until another is chosen", model.openAIModel == OpenAIDrafter.defaultModel)
+        let listed = try? await model.openAIModels()
+        check("the model list keeps text models, newest first", listed == ["gpt-6-luna", "o3", "gpt-4o-mini"])
+        store.settings.openAIModel = "gpt-4o-mini"
+        await pressReturn([.command])
+        check("⌘↩ asks AI and shows the card", exists("task-drafts"))
+        await pause(0.6)
+        let bodies = sent.map { $0.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "" }
+        check("the request carries the text, the key and the chosen model",
+              bodies.last?.contains("交水电费") == true && bodies.last?.contains("gpt-4o-mini") == true
+                  && sent.last?.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
+        check("a model that does not reason is asked again without the setting",
+              bodies.count == 2 && bodies[0].contains("reasoning") && !bodies[1].contains("reasoning"))
+        check("the card lists every draft", exists("draft-remove-2"))
+        await snapshot("12-ai-drafts")
+        await click("draft-remove-2")
+        check("a draft can be dropped", !exists("draft-remove-2"))
+
+        let before = store.state.tasks.count
+        await click("task-drafts-add")
+        let shop = task(titled: "去超市买东西")
+        let meeting = task(titled: "和设计组开会")
+        check("adding creates what is left", store.state.tasks.count == before + 2 && shop != nil && meeting != nil)
+        check("drafts keep their steps, time and list",
+              shop.map { store.state.steps(of: $0.id).count } == 2 && meeting?.reminderAt != nil
+                  && meeting.map { store.state.lists[$0.listID]?.title } == "Work")
+        check("drafts added in My Day join it", shop?.committedDay == store.today)
+        await pause(0.3)
+        check("the card closes and the field empties", !exists("task-drafts") && (text("add-task-field")?.isEmpty ?? false))
+        window.makeFirstResponder(nil)
+        await pause()
+        await menuKey("z")
+        check("one undo takes every draft back", store.state.tasks.count == before)
+
+        await click("add-task-field")
+        await type("再来一次")
+        await click("add-task-ai")
+        await pause(0.6)
+        await pressEscape()
+        await pause(0.3)
+        check("Escape closes the card", !exists("task-drafts"))
+        selectAllInField()
+        (window.firstResponder as? NSTextView)?.deleteBackward(nil)
+        await pause()
     }
 
     private func completingAndStarring() async {
@@ -221,11 +334,14 @@ final class SelfTest {
         check("task lands in the selected list", task(titled: "Read a novel")?.listID == list?.id)
 
         await click("complete-Read a novel")
-        await pause(0.6)
+        // The tick waits 0.6 s, then the rows take 0.3 s to move: click the header only once it has settled.
+        await pause(1.0)
         check("completed section appears", exists("section-\(L("Completed"))"))
         await click("section-\(L("Completed"))")
+        await pause(0.4)
         check("completed section collapses", !exists("task-title-Read a novel"))
         await click("section-\(L("Completed"))")
+        await pause(0.4)
         check("completed section expands", exists("task-title-Read a novel"))
         await snapshot("06-list")
 
@@ -418,18 +534,26 @@ final class SelfTest {
         (window.firstResponder as? NSTextView)?.selectAll(nil)
     }
 
-    private func pressReturn() async {
+    private func pressReturn(_ modifiers: NSEvent.ModifierFlags = []) async {
+        await press("\r", keyCode: 36, modifiers)
+    }
+
+    private func pressEscape() async {
+        await press("\u{1b}", keyCode: 53)
+    }
+
+    private func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async {
         let event = NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
-            modifierFlags: [],
+            modifierFlags: modifiers,
             timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber,
             context: nil,
-            characters: "\r",
-            charactersIgnoringModifiers: "\r",
+            characters: characters,
+            charactersIgnoringModifiers: characters,
             isARepeat: false,
-            keyCode: 36
+            keyCode: keyCode
         )!
         NSApp.sendEvent(event)
         await pause()

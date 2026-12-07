@@ -45,12 +45,19 @@ Judgement calls, where the metadata names a feature but not its exact rule:
 - Completing a repeating task keeps it completed and creates the next one with its steps unticked.
 - Default on/off for settings, and the placement of the add-task bar at the bottom of the pane.
 - The visual layout comes from class structure and familiarity with the app, not a pixel comparison.
+- Date words beyond the original's: "12/25" is month/day; "25号" and "the 25th" are the next such day;
+  "周末"/"weekend" is the coming Saturday (today at a weekend); "月底"/"end of month" is the last day;
+  "下个月"/"next month" is the 1st. A before-word ("前", "之前") goes with the date it follows.
 - Ticking a task from its row waits 0.6 s before it moves to Completed; a second click in that time
   takes the tick back. Deleting shows a toast with Undo for 5 s, which goes as soon as anything else
   changes, since its Undo would then undo the wrong thing.
 
 Deliberate departures:
 
+- AI drafting, which the original does not have: with an OpenAI key set, ⌘↩ in the add field sends
+  its text to OpenAI and lists the tasks found, to check before adding. It is the one feature that
+  sends anything off the Mac, so it stays off until a key is entered, and runs only on ⌘↩. Settings
+  also asks OpenAI which models the key can use, sending only the key.
 - The look is this app's own: a paper journal with die-cut stickers, not the original's photo and
   gradient list backgrounds. Per-list themes are gone. Each list has a sticker (shape and colour)
   instead, and the whole app follows one theme file (see `apps/macos/README.md`).

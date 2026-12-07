@@ -114,58 +114,82 @@ public final class TodoStore {
     // MARK: Tasks
 
     /// Adds a task the way the container implies: My Day commits it, Important stars it, Planned dues it
-    /// today, and every smart list files it in the inbox.
+    /// today, and every smart list files it in the inbox. `ignoring` holds phrases not to read as dates.
     @discardableResult
-    public func addTask(title rawTitle: String, to container: Container, dueDay: Day? = nil) -> ID? {
+    public func addTask(title rawTitle: String, to container: Container, dueDay: Day? = nil, ignoring: [String] = []) -> ID? {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, container != .completed else { return nil }
-
-        let parsed: ParsedTitle = settings.recognizeDates
-            ? DateParser(now: now(), calendar: calendar).parse(trimmed, removeRecognizedText: settings.removeDateText)
-            : ParsedTitle(title: trimmed)
-
-        let targetList: ID
-        if case .list(let id) = container, state.lists[id] != nil {
-            targetList = id
-        } else if let inbox = state.inbox {
-            targetList = inbox.id
-        } else {
-            return nil
-        }
-
-        var task = TodoTask(
-            listID: targetList,
-            title: parsed.title,
-            dueDay: dueDay ?? parsed.dueDay,
-            reminderAt: parsed.reminderAt,
-            recurrence: parsed.recurrence,
-            categories: parsed.categories,
-            position: edgePosition(inList: targetList),
-            createdAt: now()
-        )
-        switch container {
-        case .myDay:
-            task.committedDay = today
-            task.committedOrder = nextCommittedOrder()
-        case .important:
-            task.isImportant = true
-        case .planned:
-            if task.dueDay == nil { task.dueDay = today }
-        case .all, .completed, .list:
-            break
-        }
-        mutate { $0.tasks[task.id] = task }
-        return task.id
+        guard !trimmed.isEmpty else { return nil }
+        var draft = settings.recognizeDates
+            ? DateParser(now: now(), calendar: calendar)
+                .parse(trimmed, removeRecognizedText: settings.removeDateText, ignoring: ignoring)
+            : TaskDraft(title: trimmed)
+        if let dueDay { draft.dueDay = dueDay }
+        return addTasks([draft], to: container).first
     }
 
-    private func edgePosition(inList listID: ID) -> Double {
-        let positions = state.tasks(inList: listID).map(\.position)
+    /// Adds drafts as one step, so one undo takes them all back. Each lands as `addTask` describes, in
+    /// the draft's own list if it names one.
+    @discardableResult
+    public func addTasks(_ drafts: [TaskDraft], to container: Container) -> [ID] {
+        guard container != .completed else { return [] }
+        let fallback: ID
+        if case .list(let id) = container, state.lists[id] != nil {
+            fallback = id
+        } else if let inbox = state.inbox {
+            fallback = inbox.id
+        } else {
+            return []
+        }
+        // Added one by one to the top, they would read bottom-up.
+        let ordered = settings.addNewTasksOnTop ? Array(drafts.reversed()) : drafts
+        var ids: [ID] = []
+        mutate { state in
+            for draft in ordered {
+                let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { continue }
+                let listID = draft.listID.flatMap { state.lists[$0] == nil ? nil : $0 } ?? fallback
+                var task = TodoTask(
+                    listID: listID,
+                    title: title,
+                    note: draft.note,
+                    isImportant: draft.isImportant,
+                    dueDay: draft.dueDay,
+                    reminderAt: draft.reminderAt,
+                    recurrence: draft.recurrence,
+                    categories: draft.categories,
+                    position: edgePosition(inList: listID, in: state),
+                    createdAt: now()
+                )
+                switch container {
+                case .myDay:
+                    task.committedDay = today
+                    task.committedOrder = nextCommittedOrder(in: state)
+                case .important:
+                    task.isImportant = true
+                case .planned:
+                    if task.dueDay == nil { task.dueDay = today }
+                case .all, .completed, .list:
+                    break
+                }
+                state.tasks[task.id] = task
+                for (index, title) in draft.steps.enumerated() {
+                    let step = TaskStep(taskID: task.id, title: title, position: Double(index))
+                    state.steps[step.id] = step
+                }
+                ids.append(task.id)
+            }
+        }
+        return settings.addNewTasksOnTop ? ids.reversed() : ids
+    }
+
+    private func edgePosition(inList listID: ID, in state: TodoState? = nil) -> Double {
+        let positions = (state ?? self.state).tasks(inList: listID).map(\.position)
         if settings.addNewTasksOnTop { return (positions.min() ?? 1) - 1 }
         return (positions.max() ?? -1) + 1
     }
 
-    private func nextCommittedOrder() -> Double {
-        let orders = state.tasks.values.filter { $0.committedDay == today }.map(\.committedOrder)
+    private func nextCommittedOrder(in state: TodoState? = nil) -> Double {
+        let orders = (state ?? self.state).tasks.values.filter { $0.committedDay == today }.map(\.committedOrder)
         if settings.addNewTasksOnTop { return (orders.min() ?? 1) - 1 }
         return (orders.max() ?? -1) + 1
     }

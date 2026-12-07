@@ -71,7 +71,7 @@ struct QuipuApp: App {
         .commands { AppCommands(model: model) }
 
         Settings {
-            SettingsView(store: model.store, themes: themes)
+            SettingsView(model: model, themes: themes)
                 .journal(themes.journal)
         }
 

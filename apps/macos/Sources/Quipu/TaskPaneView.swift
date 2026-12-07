@@ -422,7 +422,11 @@ private struct AddTaskBar: View {
     @State private var dueDay: Day?
     @State private var showDatePicker = false
     @State private var pickedDate = Date()
-    @FocusState private var focused: Bool
+    /// Phrases taken back from the date parser: they stay in the title as typed.
+    @State private var ignored: [String] = []
+    @State private var drafting: Task<Void, Never>?
+    @State private var drafts: [TaskDraft]?
+    @State private var draftError: String?
     @Environment(\.journal) private var journal
 
     private var placeholder: String {
@@ -439,13 +443,41 @@ private struct AddTaskBar: View {
     }
 
     var body: some View {
+        VStack(spacing: 8) {
+            if drafting != nil || drafts != nil || draftError != nil {
+                DraftCard(
+                    model: model, drafts: drafts, error: draftError,
+                    remove: { index in
+                        drafts?.remove(at: index)
+                        if drafts?.isEmpty == true { closeDrafts() }
+                    },
+                    add: { if let drafts { add(drafts) } },
+                    close: closeDrafts
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            // The date parser reads one task; once AI is reading the text as several, its marks mislead.
+            bar(drafting != nil || drafts != nil || draftError != nil ? nil : parsed)
+        }
+        .animation(.snappy(duration: 0.25), value: drafts != nil || drafting != nil || draftError != nil)
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 18)
+        .onChange(of: text) {
+            // A draft read from other words would be a surprise.
+            if drafting != nil || drafts != nil || draftError != nil { closeDrafts() }
+            if text.isEmpty { ignored = [] }
+        }
+    }
+
+    private func bar(_ parsed: TaskDraft?) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "plus")
                 .fontWeight(.bold)
                 .foregroundStyle(journal.inkBlue)
                 .frame(width: 20)
-            // Drawn by hand: macOS ignores colour on a TextField prompt, and the system grey can be
-            // unreadable on a theme's paper.
+            // Drawn by hand: macOS ignores colour on a text field's placeholder, and the system grey can
+            // be unreadable on a theme's paper.
             ZStack(alignment: .leading) {
                 if text.isEmpty {
                     Text(placeholder)
@@ -453,52 +485,111 @@ private struct AddTaskBar: View {
                         .lineLimit(1)
                         .allowsHitTesting(false)
                 }
-                TextField("", text: $text)
-                    .textFieldStyle(.plain)
-                    .foregroundStyle(journal.ink)
-                    .focused($focused)
-                    .onSubmit(submit)
-                    .testID("add-task-field", value: text)
+                TaskField(
+                    text: $text,
+                    marks: parsed?.spans.map(\.range) ?? [],
+                    font: journal.bodyFont,
+                    textColor: NSColor(journal.ink),
+                    markColor: NSColor(journal.inkBlue).withAlphaComponent(0.24),
+                    focusRequest: model.focusAddTask,
+                    onSubmit: submit,
+                    onCancel: closeDrafts
+                )
+                .testID("add-task-field", value: text)
             }
             if let parsed { chips(parsed) }
             if !text.isEmpty { dueMenu }
+            if model.canDraftWithAI, !text.isEmpty { aiButton }
         }
         .padding(.horizontal, 16)
         .frame(height: 46)
         .dashedSpot(cornerRadius: 23)
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 18)
-        .onChange(of: model.focusAddTask) { focused = true }
     }
 
     /// What the title will turn into, shown while typing so a recognised date is no surprise.
-    private var parsed: ParsedTitle? {
+    private var parsed: TaskDraft? {
         let store = model.store
         guard store.settings.recognizeDates, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let result = DateParser(now: store.now(), calendar: store.calendar).parse(text)
+        let result = DateParser(now: store.now(), calendar: store.calendar).parse(text, ignoring: ignored)
         return result.hasDetails ? result : nil
     }
 
-    private func chips(_ parsed: ParsedTitle) -> some View {
+    private struct Chip {
+        let id: String
+        let text: String
+        let symbol: String
+        /// The typed words behind it, which its ✕ hands back to the title.
+        let phrases: [String]
+    }
+
+    private func chipItems(_ parsed: TaskDraft) -> [Chip] {
+        func phrases(_ fields: Set<TaskDraft.Span.Field>) -> [String] {
+            parsed.spans.filter { fields.contains($0.field) }.map(\.text)
+        }
+        let today = model.currentDay
+        var items: [Chip] = []
+        if let reminder = parsed.reminderAt {
+            items.append(Chip(id: "reminder", text: DateText.reminder(reminder, today: today), symbol: "bell", phrases: phrases([.day, .time])))
+        } else if dueDay == nil, let day = parsed.dueDay, !phrases([.day]).isEmpty {
+            items.append(Chip(id: "day", text: DateText.day(day, today: today), symbol: "calendar", phrases: phrases([.day])))
+        }
+        if let rule = parsed.recurrence {
+            items.append(Chip(id: "repeat", text: DateText.recurrence(rule), symbol: "repeat", phrases: phrases([.recurrence])))
+        }
+        for span in parsed.spans where span.field == .category {
+            let name = String(span.text.dropFirst())
+            items.append(Chip(id: "tag-\(name)", text: TaskCategory.displayName(name), symbol: "tag", phrases: [span.text]))
+        }
+        return items
+    }
+
+    private func chips(_ parsed: TaskDraft) -> some View {
         HStack(spacing: 6) {
-            if dueDay == nil, let day = parsed.dueDay { chip(DateText.day(day, today: model.currentDay), "calendar") }
-            if let reminder = parsed.reminderAt { chip(DateText.reminder(reminder, today: model.currentDay), "bell") }
-            if let rule = parsed.recurrence { chip(DateText.recurrence(rule), "repeat") }
-            ForEach(parsed.categories, id: \.self) { chip(TaskCategory.displayName($0), "tag") }
+            ForEach(chipItems(parsed), id: \.id) { chip in
+                Button {
+                    ignored += chip.phrases
+                } label: {
+                    HStack(spacing: 5) {
+                        Label(chip.text, systemImage: chip.symbol)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8, weight: .bold))
+                            .opacity(0.55)
+                    }
+                    .font(journal.small)
+                    .lineLimit(1)
+                    .foregroundStyle(journal.ink(on: .blue))
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(Capsule(style: .circular).fill(journal.sticker(.blue)))
+                    .contentShape(Capsule(style: .circular))
+                }
+                .buttonStyle(PressableStyle())
+                .help(L("Keep “%@” as text", chip.phrases.joined(separator: " ")))
+                .testID("chip-\(chip.id)")
+            }
         }
         .fixedSize()
         .testID("add-task-chips")
     }
 
-    private func chip(_ text: String, _ symbol: String) -> some View {
-        Label(text, systemImage: symbol)
-            .font(journal.small)
-            .lineLimit(1)
-            .foregroundStyle(journal.ink(on: .blue))
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(Capsule(style: .circular).fill(journal.sticker(.blue)))
+    private var aiButton: some View {
+        Button(action: draft) {
+            Group {
+                if drafting != nil {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "sparkles").fontWeight(.semibold)
+                }
+            }
+            .frame(width: 22, height: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .foregroundStyle(journal.inkBlue)
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(drafting != nil)
+        .help(L("Turn into tasks with AI (⌘↩)"))
+        .testID("add-task-ai")
     }
 
     private var dueMenu: some View {
@@ -538,13 +629,164 @@ private struct AddTaskBar: View {
     }
 
     private func submit() {
-        guard let id = model.store.addTask(title: text, to: container, dueDay: dueDay) else { return }
-        text = ""
-        dueDay = nil
+        if let drafts, !drafts.isEmpty { return add(drafts) }
+        guard let id = model.store.addTask(title: text, to: container, dueDay: dueDay, ignoring: ignored) else { return }
+        clear()
         model.revealTask = id
         if model.store.settings.openDetailOnCreate {
             model.selectedTasks = [id]
         }
+    }
+
+    private func add(_ drafts: [TaskDraft]) {
+        let ids = model.store.addTasks(drafts, to: container)
+        closeDrafts()
+        clear()
+        model.revealTask = ids.first
+    }
+
+    private func clear() {
+        text = ""
+        dueDay = nil
+        ignored = []
+    }
+
+    private func draft() {
+        let source = text
+        closeDrafts()
+        drafting = Task {
+            do {
+                let result = try await model.draftTasks(from: source)
+                guard !Task.isCancelled else { return }
+                if result.isEmpty { draftError = L("Found nothing to add.") } else { drafts = result }
+            } catch {
+                guard !Task.isCancelled else { return }
+                draftError = error.localizedDescription
+            }
+            drafting = nil
+        }
+    }
+
+    private func closeDrafts() {
+        drafting?.cancel()
+        drafting = nil
+        drafts = nil
+        draftError = nil
+    }
+}
+
+/// What AI made of a text, to look over before anything is added.
+private struct DraftCard: View {
+    @Bindable var model: AppModel
+    let drafts: [TaskDraft]?
+    let error: String?
+    let remove: (Int) -> Void
+    let add: () -> Void
+    let close: () -> Void
+    @Environment(\.journal) private var journal
+
+    private var heading: String {
+        if let drafts { return L("%d tasks from your text", drafts.count) }
+        if error != nil { return L("Couldn’t turn this into tasks") }
+        return L("Reading your text…")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if drafts == nil, error == nil {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "sparkles").foregroundStyle(journal.inkBlue)
+                }
+                Text(heading).font(journal.title(15)).foregroundStyle(journal.ink)
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(journal.muted)
+                    .help(L("Close"))
+                    .testID("task-drafts-close")
+            }
+            if let error {
+                Text(error).font(journal.small).foregroundStyle(journal.alert).textSelection(.enabled)
+            }
+            if let drafts {
+                ViewThatFits(in: .vertical) {
+                    rows(drafts)
+                    ScrollView { rows(drafts) }
+                }
+                .frame(maxHeight: 280)
+                HStack(spacing: 10) {
+                    Spacer()
+                    Button(L("Cancel"), action: close)
+                    Button(action: add) {
+                        Text(L("Add %d tasks", drafts.count)).fontWeight(.semibold)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(journal.inkBlue)
+                    .testID("task-drafts-add")
+                }
+            }
+        }
+        .padding(14)
+        .labelSticker(cornerRadius: 18)
+        .testID("task-drafts")
+    }
+
+    private func rows(_ drafts: [TaskDraft]) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(Array(drafts.enumerated()), id: \.offset) { index, draft in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Circle()
+                        .strokeBorder(journal.muted, style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2]))
+                        .frame(width: 14, height: 14)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(draft.title).fontWeight(.medium).foregroundStyle(journal.ink)
+                        facts(draft)
+                    }
+                    Spacer(minLength: 6)
+                    if draft.isImportant {
+                        Image(systemName: "star.fill").foregroundStyle(journal.sticker(.coral))
+                    }
+                    Button { remove(index) } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(journal.muted)
+                        .help(L("Remove"))
+                        .testID("draft-remove-\(index)")
+                }
+            }
+        }
+        .font(journal.body)
+    }
+
+    private func facts(_ draft: TaskDraft) -> some View {
+        let today = model.currentDay
+        return HStack(spacing: 8) {
+            if let list = draft.listID.flatMap({ model.store.state.lists[$0] }) {
+                HStack(spacing: 4) {
+                    StickerShape(kind: list.sticker.shape).fill(journal.sticker(list.sticker.color)).frame(width: 9, height: 9)
+                    Text(model.displayTitle(list))
+                }
+            }
+            if let reminder = draft.reminderAt {
+                Label(DateText.reminder(reminder, today: today), systemImage: "bell")
+            } else if let day = draft.dueDay {
+                Label(DateText.day(day, today: today), systemImage: "calendar")
+            }
+            if let rule = draft.recurrence {
+                Label(DateText.recurrence(rule), systemImage: "repeat")
+            }
+            if !draft.steps.isEmpty {
+                Label(draft.steps.joined(separator: L(", ")), systemImage: "checklist")
+            }
+            ForEach(draft.categories, id: \.self) { Label(TaskCategory.displayName($0), systemImage: "tag") }
+            if !draft.note.isEmpty {
+                Label(draft.note, systemImage: "note.text")
+            }
+        }
+        .font(journal.small)
+        .foregroundStyle(journal.muted)
+        .lineLimit(1)
     }
 }
 

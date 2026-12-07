@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A local-only to-do app that recreates Microsoft To Do's behaviour (My Day + suggestions, smart lists,
+A local to-do app that recreates Microsoft To Do's behaviour (My Day + suggestions, smart lists,
 steps, reminders, repeats, natural-language dates). Written from scratch: never copy Microsoft code,
 images, sounds or string tables. `docs/FINDINGS.md` records what behaviour was inferred from the original
 and which rules are judgement calls; check it before changing core behaviour, and update it when a
@@ -24,6 +24,7 @@ outside mise may fail for that reason.
 | `cd packages/core-swift && swift test --filter StoreTests` | One suite; `--filter 'StoreTests/<name>'` for one test |
 | `mise run macos:build` | Release build to `apps/macos/build/Quipu.app` (`scripts/build-app.sh`) |
 | `mise run macos:run` / `macos:demo` | Build and open; `demo` uses seeded data in `build/demo-data` |
+| `mise run macos:dev` | Debug build in the foreground on `build/demo-data`; `OPENAI_API_KEY` comes from the ignored `mise.local.toml` |
 | `mise run macos:self-test [OUTDIR] [app args]` | End-to-end test in a debug build; screenshots in `build/self-test`, exit code = failure count |
 | `mise run clean` | Remove build caches and test output |
 
@@ -69,6 +70,14 @@ store). Tests pin a fixed date and UTC calendar.
 the store and bumps `currentDay` on day change/wake so date-derived UI refreshes. `SystemServices` holds
 notifications, the global ⌃⌥Space quick add and the Dock badge. Keyboard shortcuts are listed in
 `apps/macos/README.md`.
+
+**Adding tasks.** `DateParser` turns the add field's text into a `TaskDraft` and records where each
+detail came from (`spans`), so the field can tint those words and a chip's ✕ can hand them back
+(`ignoring:`). AI drafting is the only feature that leaves the Mac: `DraftingPrompt` (core, tested)
+holds the instructions, the JSON Schema and the reading of the answer; `OpenAIDrafter` (app) sends
+it, only on ⌘↩ and only with a key (settings, else `OPENAI_API_KEY`), and lists the models Settings
+offers. Models that do not reason refuse `reasoning.effort`; `AppModel.draftTasks` then asks again
+without it. `store.addTasks` adds any number of drafts as one undo step.
 
 **Look.** Theme files (Ghostty syntax) are parsed in `ThemeFile.swift` (core, tested). In the app,
 `ThemeStore` loads `config` and `themes/` from the data directory, polls them every second, and

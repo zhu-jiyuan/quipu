@@ -270,6 +270,49 @@ final class AppModel {
         }
     }
 
+    // MARK: AI drafting
+
+    /// How a request reaches the AI service. The self-test swaps in canned answers.
+    var aiTransport: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+
+    /// The key from settings, else `OPENAI_API_KEY`, so a development run needs no typing.
+    var openAIKey: String {
+        let key = store.settings.openAIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard key.isEmpty else { return key }
+        return (ProcessInfo.processInfo.environment["OPENAI_API_KEY"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var openAIModel: String {
+        store.settings.openAIModel.isEmpty ? OpenAIDrafter.defaultModel : store.settings.openAIModel
+    }
+
+    var canDraftWithAI: Bool { !openAIKey.isEmpty }
+
+    func draftTasks(from text: String) async throws -> [TaskDraft] {
+        let lists = store.state.lists.values
+            .map { (name: displayTitle($0), id: $0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let prompt = DraftingPrompt(now: store.now(), calendar: store.calendar, lists: lists)
+        func ask(reasoning: Bool) async throws -> Data {
+            let request = try OpenAIDrafter.request(for: text, prompt: prompt, key: openAIKey, model: openAIModel, reasoning: reasoning)
+            let (data, response) = try await aiTransport(request)
+            return try OpenAIDrafter.answer(from: data, response: response)
+        }
+        let answer: Data
+        do {
+            answer = try await ask(reasoning: true)
+        } catch let failure as OpenAIDrafter.Failure where failure.param == "reasoning.effort" {
+            // Models that do not reason refuse the setting.
+            answer = try await ask(reasoning: false)
+        }
+        return try prompt.drafts(fromJSON: answer)
+    }
+
+    func openAIModels() async throws -> [String] {
+        let (data, response) = try await aiTransport(OpenAIDrafter.modelsRequest(key: openAIKey))
+        return try OpenAIDrafter.models(from: data, response: response)
+    }
+
     // MARK: AppSettings file
 
     private var settingsURL: URL { dataDirectory.appendingPathComponent("settings.json") }

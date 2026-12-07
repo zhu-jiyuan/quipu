@@ -48,8 +48,10 @@ struct Journal {
         return theme.color(color).luminance > 0.3 ? Color(dark) : .white
     }
 
-    var body: Font { font(bodyDescriptor, size: bodySize) { NSFont.systemFont(ofSize: $0) } }
+    var body: Font { Font(bodyFont as CTFont) }
     var small: Font { font(bodyDescriptor, size: bodySize - 2) { NSFont.systemFont(ofSize: $0) } }
+    /// The body face for AppKit views.
+    var bodyFont: NSFont { nsFont(bodyDescriptor, size: bodySize) { NSFont.systemFont(ofSize: $0) } }
 
     /// Headings. Without a configured family, the rounded system face.
     func title(_ size: CGFloat) -> Font {
@@ -60,8 +62,11 @@ struct Journal {
     }
 
     private func font(_ descriptor: NSFontDescriptor?, size: CGFloat, fallback: (CGFloat) -> NSFont) -> Font {
-        let nsFont = descriptor.flatMap { NSFont(descriptor: $0, size: size) } ?? fallback(size)
-        return Font(nsFont as CTFont)
+        Font(nsFont(descriptor, size: size, fallback: fallback) as CTFont)
+    }
+
+    private func nsFont(_ descriptor: NSFontDescriptor?, size: CGFloat, fallback: (CGFloat) -> NSFont) -> NSFont {
+        descriptor.flatMap { NSFont(descriptor: $0, size: size) } ?? fallback(size)
     }
 
     /// The first installed family, with the rest as its cascade list, so a Latin face can hand Chinese

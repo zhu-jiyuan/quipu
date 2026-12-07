@@ -7,11 +7,27 @@ Requires macOS 14+ and Xcode. Run the tasks below from anywhere in the repositor
 | --- | --- |
 | `mise run macos:run` | Builds and opens the app |
 | `mise run macos:demo` | Builds and opens it with sample data in `build/demo-data` |
+| `mise run macos:dev` | Runs a debug build in the terminal with the same sample data |
 | `mise run macos:build` | Builds `build/Quipu.app` |
 | `mise run macos:self-test` | Runs the end-to-end test; screenshots go to `build/self-test` |
 | `mise run macos:clean` | Removes the build cache and test output, keeping the built app |
 
 Data lives in `~/Library/Application Support/Quipu`.
+
+## Adding tasks
+
+The add field reads dates, times, repeats and `#tags` as you type ("周五下午3点交报告", "pay rent on the 1st
+#home"). The words it read are tinted, and each detail shows as a chip; a chip's ✕ keeps its words in
+the title instead.
+
+For a longer text, such as a pasted note or something dictated, put an OpenAI API key in Settings ›
+General › AI. Then ⌘↩ (or ✨) sends the field's text to OpenAI, and a card lists the
+tasks it found with their dates, steps and lists. Return adds them as one undo step; Esc closes the
+card. The text leaves the Mac only at that moment. The key is kept in `settings.json` in the data
+directory. With none there, `OPENAI_API_KEY` from the environment is used: for development put it in
+`mise.local.toml` (ignored by git) under `[env]`. The model is `gpt-6-luna` unless another is picked
+from the list Settings fetches for the key; models that do not reason are asked without the effort
+setting.
 
 ## Themes
 
@@ -50,6 +66,8 @@ window, so it needs no system permissions, but a window does appear while it run
 ```
 Sources/Quipu
   AppModel              Selection and focus on top of the store
+  TaskField             The add field, which tints the words the date parser read
+  OpenAIDrafter         The request that splits a text into tasks
   *View, TaskRow        Sidebar | task pane | detail or suggestions
   SystemServices        Notifications, ⌃⌥Space quick add, Dock badge
   ThemeStore, Journal   Theme and config files, hot reload; paper and sticker views
@@ -70,3 +88,4 @@ scripts/                Bundle building, icon drawing, self-test runner
 | ⌘⇧E | Rename list | ⌘⇧D | Hide or show completed |
 | ⌘1 / ⌘2 | Normal / minified view | ⌘⌥0 | Toggle suggestions |
 | ⌃⌥Space | Quick add, system-wide | ⌘P | Print list |
+| ⌘↩ | Split the add field's text into tasks with AI | | |
