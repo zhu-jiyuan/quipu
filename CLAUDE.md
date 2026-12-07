@@ -74,10 +74,13 @@ notifications, the global ⌃⌥Space quick add and the Dock badge. Keyboard sho
 **Adding tasks.** `DateParser` turns the add field's text into a `TaskDraft` and records where each
 detail came from (`spans`), so the field can tint those words and a chip's ✕ can hand them back
 (`ignoring:`). AI drafting is the only feature that leaves the Mac: `DraftingPrompt` (core, tested)
-holds the instructions, the JSON Schema and the reading of the answer; `OpenAIDrafter` (app) sends
-it, only on ⌘↩ and only with a key (settings, else `OPENAI_API_KEY`), and lists the models Settings
-offers. Models that do not reason refuse `reasoning.effort`; `AppModel.draftTasks` then asks again
-without it. `store.addTasks` adds any number of drafts as one undo step.
+holds the instructions, the JSON Schema, the reading of the answer and `answer(_:)`, which writes
+drafts back as the model's own answer so a change can be asked for as a follow-up turn.
+`OpenAIDrafter` (app) sends it, only when asked and only with a key (settings, else `OPENAI_API_KEY`),
+and lists the models Settings offers. Models that do not reason refuse `reasoning.effort`;
+`AppModel.draftTasks` then asks again without it. In `DraftCard.swift`, `Drafting` keeps each AI
+answer as a version (undo, the source text for the stale warning) and `DraftItem.marked` tints what a
+change touched. `store.addTasks` adds any number of drafts as one undo step.
 
 **Look.** Theme files (Ghostty syntax) are parsed in `ThemeFile.swift` (core, tested). In the app,
 `ThemeStore` loads `config` and `themes/` from the data directory, polls them every second, and

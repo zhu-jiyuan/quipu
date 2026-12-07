@@ -21,9 +21,13 @@ The add field reads dates, times, repeats and `#tags` as you type ("周五下午
 the title instead.
 
 For a longer text, such as a pasted note or something dictated, put an OpenAI API key in Settings ›
-General › AI. Then ⌘↩ (or ✨) sends the field's text to OpenAI, and a card lists the
-tasks it found with their dates, steps and lists. Return adds them as one undo step; Esc closes the
-card. The text leaves the Mac only at that moment. The key is kept in `settings.json` in the data
+General › AI. Then ⌘↩ (or ✨) sends the field's text to OpenAI, and a card shows the task it drafted
+with its day, steps and note (several tasks only for separate goals). Everything on the card can be
+edited where it is: Return in a step starts the next, Return in an empty one ends the steps. To have
+AI change the drafts, click a suggestion or type what to change; "Undo this change" goes back. If the
+text in the field changes, the card says so and ⌘↩ reads it again. Return adds the drafts as one undo
+step; Esc stops a request or closes the card. The text and the drafts leave the Mac only when AI is
+asked. The key is kept in `settings.json` in the data
 directory. With none there, `OPENAI_API_KEY` from the environment is used: for development put it in
 `mise.local.toml` (ignored by git) under `[env]`. The model is `gpt-6-luna` unless another is picked
 from the list Settings fetches for the key; models that do not reason are asked without the effort
@@ -67,7 +71,8 @@ window, so it needs no system permissions, but a window does appear while it run
 Sources/Quipu
   AppModel              Selection and focus on top of the store
   TaskField             The add field, which tints the words the date parser read
-  OpenAIDrafter         The request that splits a text into tasks
+  OpenAIDrafter         The requests that draft tasks from a text and change them
+  DraftCard             The drafts to edit, or to have AI change, before adding
   *View, TaskRow        Sidebar | task pane | detail or suggestions
   SystemServices        Notifications, ⌃⌥Space quick add, Dock badge
   ThemeStore, Journal   Theme and config files, hot reload; paper and sticker views
@@ -88,4 +93,4 @@ scripts/                Bundle building, icon drawing, self-test runner
 | ⌘⇧E | Rename list | ⌘⇧D | Hide or show completed |
 | ⌘1 / ⌘2 | Normal / minified view | ⌘⌥0 | Toggle suggestions |
 | ⌃⌥Space | Quick add, system-wide | ⌘P | Print list |
-| ⌘↩ | Split the add field's text into tasks with AI | | |
+| ⌘↩ | Draft tasks from the add field's text with AI | | |

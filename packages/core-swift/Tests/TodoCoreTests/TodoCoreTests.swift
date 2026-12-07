@@ -162,9 +162,11 @@ private func parse(_ text: String) -> TaskDraft {
               {"title": "Odd", "due": "2026-02-30", "remind": null,
                "repeat": {"unit": "fortnight", "interval": 1, "weekdays": []},
                "list": null, "steps": [], "important": false, "tags": [], "note": ""}
-            ]}
+            ], "summary": " Moved it to Tuesday. "}
             """#
-        let drafts = try prompt.drafts(fromJSON: Data(answer.utf8))
+        let reply = try prompt.reply(fromJSON: Data(answer.utf8))
+        #expect(reply.summary == "Moved it to Tuesday.")
+        let drafts = reply.drafts
         #expect(drafts.map(\.title) == ["交水电费", "Standup", "Odd"])
         #expect(drafts[0].recurrence == Recurrence(unit: .week, interval: 2, weekdays: [1]))
         #expect(drafts[0].dueDay == today)
@@ -176,6 +178,19 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(drafts[1].steps == ["Notes"])
         #expect(drafts[1].isImportant && drafts[1].note == "Room 4")
         #expect(drafts[2].dueDay == nil && drafts[2].recurrence == nil)
+    }
+
+    /// Asking for a change sends the drafts back as the model's own answer; nothing may shift on the way.
+    @Test func draftsReadBackAsWritten() throws {
+        let drafts = [
+            TaskDraft(title: "准备评审", dueDay: Day(year: 2026, month: 11, day: 9),
+                      reminderAt: Day(year: 2026, month: 11, day: 8).date(calendar: utc, hour: 20, minute: 30),
+                      steps: ["做 PPT", "约会议室"], listID: home, note: "讲第三季度"),
+            TaskDraft(title: "Water plants", dueDay: today, recurrence: Recurrence(unit: .week, interval: 2, weekdays: [2, 6]),
+                      categories: ["home"], isImportant: true),
+        ]
+        let reply = try prompt.reply(fromJSON: Data(prompt.answer(drafts).utf8))
+        #expect(reply == DraftingPrompt.Reply(drafts: drafts, summary: ""))
     }
 }
 

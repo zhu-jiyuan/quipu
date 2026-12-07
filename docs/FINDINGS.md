@@ -55,8 +55,11 @@ Judgement calls, where the metadata names a feature but not its exact rule:
 Deliberate departures:
 
 - AI drafting, which the original does not have: with an OpenAI key set, ⌘↩ in the add field sends
-  its text to OpenAI and lists the tasks found, to check before adding. It is the one feature that
-  sends anything off the Mac, so it stays off until a key is entered, and runs only on ⌘↩. Settings
+  its text to OpenAI, which drafts the task with its steps and notes; only separate goals become
+  separate tasks. The drafts can be edited in place, or AI asked to change them (in the person's
+  words or by a suggestion), each change undoable, before anything is added. It is the one feature
+  that sends anything off the Mac, so it stays off until a key is entered, and runs only when asked:
+  ⌘↩, a suggestion or a typed change, each sending the text and the drafts as they are. Settings
   also asks OpenAI which models the key can use, sending only the key.
 - The look is this app's own: a paper journal with die-cut stickers, not the original's photo and
   gradient list backgrounds. Per-list themes are gone. Each list has a sticker (shape and colour)

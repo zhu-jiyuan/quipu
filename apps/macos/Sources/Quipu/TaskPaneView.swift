@@ -424,9 +424,8 @@ private struct AddTaskBar: View {
     @State private var pickedDate = Date()
     /// Phrases taken back from the date parser: they stay in the title as typed.
     @State private var ignored: [String] = []
-    @State private var drafting: Task<Void, Never>?
-    @State private var drafts: [TaskDraft]?
-    @State private var draftError: String?
+    /// What AI made of the text, while its card is open.
+    @State private var drafting: Drafting?
     @Environment(\.journal) private var journal
 
     private var placeholder: String {
@@ -444,29 +443,28 @@ private struct AddTaskBar: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if drafting != nil || drafts != nil || draftError != nil {
+            if let drafting {
                 DraftCard(
-                    model: model, drafts: drafts, error: draftError,
-                    remove: { index in
-                        drafts?.remove(at: index)
-                        if drafts?.isEmpty == true { closeDrafts() }
-                    },
-                    add: { if let drafts { add(drafts) } },
-                    close: closeDrafts
+                    model: model, drafting: drafting, text: text,
+                    add: addDrafts, readAgain: draft, cancel: escape, close: closeDrafts
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            // The date parser reads one task; once AI is reading the text as several, its marks mislead.
-            bar(drafting != nil || drafts != nil || draftError != nil ? nil : parsed)
+            // The date parser reads one task; once AI is reading the text, its marks mislead.
+            bar(drafting != nil ? nil : parsed)
         }
-        .animation(.snappy(duration: 0.25), value: drafts != nil || drafting != nil || draftError != nil)
+        .animation(.snappy(duration: 0.25), value: drafting != nil)
         .padding(.horizontal, 18)
         .padding(.top, 8)
         .padding(.bottom, 18)
         .onChange(of: text) {
-            // A draft read from other words would be a surprise.
-            if drafting != nil || drafts != nil || draftError != nil { closeDrafts() }
-            if text.isEmpty { ignored = [] }
+            if text.isEmpty {
+                ignored = []
+                closeDrafts()
+            } else if drafting?.current == nil {
+                // Typing over a text still being read: that reading is of words no longer there.
+                closeDrafts()
+            }
         }
     }
 
@@ -493,7 +491,7 @@ private struct AddTaskBar: View {
                     markColor: NSColor(journal.inkBlue).withAlphaComponent(0.24),
                     focusRequest: model.focusAddTask,
                     onSubmit: submit,
-                    onCancel: closeDrafts
+                    onCancel: escape
                 )
                 .testID("add-task-field", value: text)
             }
@@ -575,7 +573,7 @@ private struct AddTaskBar: View {
     private var aiButton: some View {
         Button(action: draft) {
             Group {
-                if drafting != nil {
+                if drafting?.asking != nil {
                     ProgressView().controlSize(.small)
                 } else {
                     Image(systemName: "sparkles").fontWeight(.semibold)
@@ -587,8 +585,8 @@ private struct AddTaskBar: View {
         .buttonStyle(PressableStyle())
         .foregroundStyle(journal.inkBlue)
         .keyboardShortcut(.return, modifiers: .command)
-        .disabled(drafting != nil)
-        .help(L("Turn into tasks with AI (⌘↩)"))
+        .disabled(drafting?.asking != nil)
+        .help(L("Sort it out with AI (⌘↩)"))
         .testID("add-task-ai")
     }
 
@@ -629,7 +627,7 @@ private struct AddTaskBar: View {
     }
 
     private func submit() {
-        if let drafts, !drafts.isEmpty { return add(drafts) }
+        if drafting != nil { return addDrafts() }
         guard let id = model.store.addTask(title: text, to: container, dueDay: dueDay, ignoring: ignored) else { return }
         clear()
         model.revealTask = id
@@ -638,11 +636,15 @@ private struct AddTaskBar: View {
         }
     }
 
-    private func add(_ drafts: [TaskDraft]) {
+    private func addDrafts() {
+        guard let drafting, drafting.asking == nil else { return }
+        let drafts = drafting.items.map(\.task).filter { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        guard !drafts.isEmpty else { return }
         let ids = model.store.addTasks(drafts, to: container)
         closeDrafts()
         clear()
         model.revealTask = ids.first
+        model.showToast(L("Added “%@”", drafts.map(\.title).joined(separator: L(", "))))
     }
 
     private func clear() {
@@ -651,142 +653,27 @@ private struct AddTaskBar: View {
         ignored = []
     }
 
+    /// Reading again keeps what was there as a version to go back to.
     private func draft() {
-        let source = text
-        closeDrafts()
-        drafting = Task {
-            do {
-                let result = try await model.draftTasks(from: source)
-                guard !Task.isCancelled else { return }
-                if result.isEmpty { draftError = L("Found nothing to add.") } else { drafts = result }
-            } catch {
-                guard !Task.isCancelled else { return }
-                draftError = error.localizedDescription
-            }
-            drafting = nil
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, drafting?.asking == nil else { return }
+        let session = drafting ?? Drafting(model: model)
+        drafting = session
+        session.read(text)
+    }
+
+    /// Esc stops a request; with nothing read yet, or nothing running, it closes the card.
+    private func escape() {
+        guard let drafting else { return }
+        if drafting.asking != nil, drafting.current != nil {
+            drafting.cancel()
+        } else {
+            closeDrafts()
         }
     }
 
     private func closeDrafts() {
         drafting?.cancel()
         drafting = nil
-        drafts = nil
-        draftError = nil
-    }
-}
-
-/// What AI made of a text, to look over before anything is added.
-private struct DraftCard: View {
-    @Bindable var model: AppModel
-    let drafts: [TaskDraft]?
-    let error: String?
-    let remove: (Int) -> Void
-    let add: () -> Void
-    let close: () -> Void
-    @Environment(\.journal) private var journal
-
-    private var heading: String {
-        if let drafts { return L("%d tasks from your text", drafts.count) }
-        if error != nil { return L("Couldn’t turn this into tasks") }
-        return L("Reading your text…")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                if drafts == nil, error == nil {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "sparkles").foregroundStyle(journal.inkBlue)
-                }
-                Text(heading).font(journal.title(15)).foregroundStyle(journal.ink)
-                Spacer()
-                Button(action: close) { Image(systemName: "xmark") }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(journal.muted)
-                    .help(L("Close"))
-                    .testID("task-drafts-close")
-            }
-            if let error {
-                Text(error).font(journal.small).foregroundStyle(journal.alert).textSelection(.enabled)
-            }
-            if let drafts {
-                ViewThatFits(in: .vertical) {
-                    rows(drafts)
-                    ScrollView { rows(drafts) }
-                }
-                .frame(maxHeight: 280)
-                HStack(spacing: 10) {
-                    Spacer()
-                    Button(L("Cancel"), action: close)
-                    Button(action: add) {
-                        Text(L("Add %d tasks", drafts.count)).fontWeight(.semibold)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(journal.inkBlue)
-                    .testID("task-drafts-add")
-                }
-            }
-        }
-        .padding(14)
-        .labelSticker(cornerRadius: 18)
-        .testID("task-drafts")
-    }
-
-    private func rows(_ drafts: [TaskDraft]) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            ForEach(Array(drafts.enumerated()), id: \.offset) { index, draft in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Circle()
-                        .strokeBorder(journal.muted, style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2]))
-                        .frame(width: 14, height: 14)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(draft.title).fontWeight(.medium).foregroundStyle(journal.ink)
-                        facts(draft)
-                    }
-                    Spacer(minLength: 6)
-                    if draft.isImportant {
-                        Image(systemName: "star.fill").foregroundStyle(journal.sticker(.coral))
-                    }
-                    Button { remove(index) } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(journal.muted)
-                        .help(L("Remove"))
-                        .testID("draft-remove-\(index)")
-                }
-            }
-        }
-        .font(journal.body)
-    }
-
-    private func facts(_ draft: TaskDraft) -> some View {
-        let today = model.currentDay
-        return HStack(spacing: 8) {
-            if let list = draft.listID.flatMap({ model.store.state.lists[$0] }) {
-                HStack(spacing: 4) {
-                    StickerShape(kind: list.sticker.shape).fill(journal.sticker(list.sticker.color)).frame(width: 9, height: 9)
-                    Text(model.displayTitle(list))
-                }
-            }
-            if let reminder = draft.reminderAt {
-                Label(DateText.reminder(reminder, today: today), systemImage: "bell")
-            } else if let day = draft.dueDay {
-                Label(DateText.day(day, today: today), systemImage: "calendar")
-            }
-            if let rule = draft.recurrence {
-                Label(DateText.recurrence(rule), systemImage: "repeat")
-            }
-            if !draft.steps.isEmpty {
-                Label(draft.steps.joined(separator: L(", ")), systemImage: "checklist")
-            }
-            ForEach(draft.categories, id: \.self) { Label(TaskCategory.displayName($0), systemImage: "tag") }
-            if !draft.note.isEmpty {
-                Label(draft.note, systemImage: "note.text")
-            }
-        }
-        .font(journal.small)
-        .foregroundStyle(journal.muted)
-        .lineLimit(1)
     }
 }
 

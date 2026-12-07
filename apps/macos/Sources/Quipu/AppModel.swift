@@ -288,13 +288,17 @@ final class AppModel {
 
     var canDraftWithAI: Bool { !openAIKey.isEmpty }
 
-    func draftTasks(from text: String) async throws -> [TaskDraft] {
+    /// Reads `text` into drafts, or with `revising`, asks for a change to drafts read from it.
+    func draftTasks(from text: String, revising: (drafts: [TaskDraft], change: String)? = nil) async throws -> DraftingPrompt.Reply {
         let lists = store.state.lists.values
             .map { (name: displayTitle($0), id: $0.id) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let prompt = DraftingPrompt(now: store.now(), calendar: store.calendar, lists: lists)
+        let revision = revising.map { (answer: prompt.answer($0.drafts), change: $0.change) }
         func ask(reasoning: Bool) async throws -> Data {
-            let request = try OpenAIDrafter.request(for: text, prompt: prompt, key: openAIKey, model: openAIModel, reasoning: reasoning)
+            let request = try OpenAIDrafter.request(
+                for: text, revising: revision, prompt: prompt, key: openAIKey, model: openAIModel, reasoning: reasoning
+            )
             let (data, response) = try await aiTransport(request)
             return try OpenAIDrafter.answer(from: data, response: response)
         }
@@ -305,7 +309,7 @@ final class AppModel {
             // Models that do not reason refuse the setting.
             answer = try await ask(reasoning: false)
         }
-        return try prompt.drafts(fromJSON: answer)
+        return try prompt.reply(fromJSON: answer)
     }
 
     func openAIModels() async throws -> [String] {

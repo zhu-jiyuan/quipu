@@ -102,7 +102,7 @@ private struct AISettings: View {
             if let failure {
                 Text(failure).font(.caption).foregroundStyle(journal.alert)
             }
-            Text(L("Type or paste a longer text in the add field and press ⌘↩ to split it into tasks. Only then is that text sent to OpenAI."))
+            Text(L("Type or paste a text in the add field and press ⌘↩: AI drafts the task with its steps and notes, which you can edit or ask it to change before adding. Nothing is sent to OpenAI until then."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

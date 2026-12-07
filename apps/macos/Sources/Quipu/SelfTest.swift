@@ -130,19 +130,26 @@ final class SelfTest {
         await click("sidebar-myDay")
         let transport = model.aiTransport
         var sent: [URLRequest] = []
+        var failNext = false
         let tomorrow = store.today.adding(days: 1, calendar: store.calendar).description
-        let answer: [String: Any] = ["tasks": [
+        func reply(_ answer: [String: Any]) -> Data {
+            let text = String(data: try! JSONSerialization.data(withJSONObject: answer), encoding: .utf8)!
+            return try! JSONSerialization.data(withJSONObject: [
+                "output": [["type": "message", "content": [["type": "output_text", "text": text]]]],
+            ])
+        }
+        let reading = reply(["summary": "", "tasks": [
             ["title": "去超市买东西", "due": tomorrow, "remind": NSNull(), "repeat": NSNull(), "list": NSNull(),
              "steps": ["牛奶", "鸡蛋"], "important": false, "tags": [], "note": ""],
             ["title": "和设计组开会", "due": tomorrow, "remind": tomorrow + "T15:00", "repeat": NSNull(), "list": "Work",
              "steps": [], "important": false, "tags": [], "note": ""],
             ["title": "交水电费", "due": NSNull(), "remind": NSNull(), "repeat": ["unit": "month", "interval": 1, "weekdays": []],
              "list": NSNull(), "steps": [], "important": true, "tags": [], "note": ""],
-        ]]
-        let reply = String(data: try! JSONSerialization.data(withJSONObject: answer), encoding: .utf8)!
-        let envelope = try! JSONSerialization.data(withJSONObject: [
-            "output": [["type": "message", "content": [["type": "output_text", "text": reply]]]],
-        ])
+        ]])
+        let merged = reply(["summary": "合成了一个任务", "tasks": [
+            ["title": "明天的安排", "due": tomorrow, "remind": NSNull(), "repeat": NSNull(), "list": NSNull(),
+             "steps": ["买牛奶", "开会"], "important": false, "tags": [], "note": ""],
+        ]])
         let catalog = try! JSONSerialization.data(withJSONObject: ["data": [
             ["id": "gpt-4o-mini", "created": 1], ["id": "gpt-6-luna", "created": 3], ["id": "gpt-6-luna-2026-09-22", "created": 3],
             ["id": "gpt-realtime", "created": 4], ["id": "o3", "created": 2], ["id": "text-embedding-3-small", "created": 2],
@@ -153,21 +160,41 @@ final class SelfTest {
             "message": "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
             "param": "reasoning.effort", "code": "unsupported_parameter",
         ]])
+        let busy = try! JSONSerialization.data(withJSONObject: ["error": ["message": "The server is busy."]])
+        func input(_ request: URLRequest) -> [[String: String]] {
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            return body?["input"] as? [[String: String]] ?? []
+        }
         model.aiTransport = { request in
             let body = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-            let reply: (Data, Int)
+            let answer: (Data, Int)
             if request.url?.lastPathComponent == "models" {
-                reply = (catalog, 200)
+                answer = (catalog, 200)
             } else {
                 sent.append(request)
+                let messages = input(request)
                 if body.contains("gpt-4o-mini") && body.contains("reasoning") {
-                    reply = (refusal, 400)
+                    answer = (refusal, 400)
+                } else if failNext {
+                    failNext = false
+                    answer = (busy, 503)
+                } else if messages.count == 3, messages[2]["content"] == L("Make it one task") {
+                    try await Task.sleep(for: .milliseconds(300))
+                    answer = (merged, 200)
+                } else if messages.count == 3 {
+                    // Any other change: one more step on the first draft, as it was sent.
+                    var drafts = try JSONSerialization.jsonObject(with: Data(messages[1]["content"]!.utf8)) as! [String: Any]
+                    var tasks = drafts["tasks"] as! [[String: Any]]
+                    tasks[0]["steps"] = (tasks[0]["steps"] as! [String]) + ["打印清单"]
+                    drafts["tasks"] = tasks
+                    drafts["summary"] = "加了一步"
+                    answer = (reply(drafts), 200)
                 } else {
                     try await Task.sleep(for: .milliseconds(300))
-                    reply = (envelope, 200)
+                    answer = (reading, 200)
                 }
             }
-            return (reply.0, HTTPURLResponse(url: request.url!, statusCode: reply.1, httpVersion: nil, headerFields: nil)!)
+            return (answer.0, HTTPURLResponse(url: request.url!, statusCode: answer.1, httpVersion: nil, headerFields: nil)!)
         }
         defer {
             model.aiTransport = transport
@@ -187,6 +214,7 @@ final class SelfTest {
         store.settings.openAIModel = "gpt-4o-mini"
         await pressReturn([.command])
         check("⌘↩ asks AI and shows the card", exists("task-drafts"))
+        check("the card holds a place for the drafts while AI reads", exists("task-drafts-cancel"))
         await pause(0.6)
         let bodies = sent.map { $0.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "" }
         check("the request carries the text, the key and the chosen model",
@@ -196,20 +224,70 @@ final class SelfTest {
               bodies.count == 2 && bodies[0].contains("reasoning") && !bodies[1].contains("reasoning"))
         check("the card lists every draft", exists("draft-remove-2"))
         await snapshot("12-ai-drafts")
+
+        await click("draft-title-0")
+        selectAllInField()
+        await type("去超市")
+        check("a draft's title is edited in place", text("draft-title-0") == "去超市")
+        await click("draft-step-0-1")
+        await pressReturn()
+        check("Return in a step starts the next one", exists("draft-step-0-2") && text("draft-step-0-2")?.isEmpty == true)
+        await type("黄油")
+        check("the new step takes the typing", text("draft-step-0-2") == "黄油")
+        await pressReturn()
+        await pressReturn()
+        await pause(0.3)
+        check("Return in an empty step ends the steps", !exists("draft-step-0-3") && text("draft-step-0-2") == "黄油")
         await click("draft-remove-2")
+        await pause(0.3)
         check("a draft can be dropped", !exists("draft-remove-2"))
+
+        let asked = sent.count
+        await click("draft-suggestion-0")
+        await pause(0.6)
+        let change = sent.last.map(input) ?? []
+        check("a suggestion asks AI for that change",
+              sent.count > asked && change.count == 3 && change[2]["content"] == L("Make it one task"))
+        check("the drafts go with the change as edited",
+              change.count == 3 && change[1]["content"]?.contains("黄油") == true && change[1]["content"]?.contains("交水电费") == false)
+        check("AI's change shows what it did", text("task-drafts-summary") == "合成了一个任务" && exists("draft-new-0"))
+        await snapshot("12b-ai-change")
+        await click("task-drafts-undo")
+        check("the change can be taken back, with the edits made before it",
+              exists("draft-remove-1") && text("draft-title-0") == "去超市" && text("draft-step-0-2") == "黄油")
+        await click("draft-suggestion-0")
+        await pressEscape()
+        await pause(0.6)
+        check("Escape stops a change and keeps the drafts", exists("draft-remove-1") && !exists("task-drafts-summary"))
+
+        failNext = true
+        await click("draft-change")
+        await type("再加一步：打印清单")
+        await pressReturn()
+        await pause(0.3)
+        check("a failed request says so and keeps the drafts", exists("task-drafts-retry") && exists("draft-remove-1"))
+        await click("task-drafts-retry")
+        await pause(0.3)
+        check("Try again sends the change again", text("task-drafts-summary") == "加了一步")
+        check("the step AI added is there", text("draft-step-0-3") == "打印清单")
+        check("a change that went through leaves the box empty", text("draft-change")?.isEmpty == true)
+
+        await click("add-task-field")
+        await type("，还有")
+        check("changing the text keeps the card and says the drafts are older", exists("task-drafts") && exists("task-drafts-stale"))
 
         let before = store.state.tasks.count
         await click("task-drafts-add")
-        let shop = task(titled: "去超市买东西")
+        let shop = task(titled: "去超市")
         let meeting = task(titled: "和设计组开会")
-        check("adding creates what is left", store.state.tasks.count == before + 2 && shop != nil && meeting != nil)
+        check("adding creates what is left, as edited", store.state.tasks.count == before + 2 && shop != nil && meeting != nil)
         check("drafts keep their steps, time and list",
-              shop.map { store.state.steps(of: $0.id).count } == 2 && meeting?.reminderAt != nil
+              shop.map { store.state.steps(of: $0.id).map(\.title) } == ["牛奶", "鸡蛋", "黄油", "打印清单"] && meeting?.reminderAt != nil
                   && meeting.map { store.state.lists[$0.listID]?.title } == "Work")
         check("drafts added in My Day join it", shop?.committedDay == store.today)
         await pause(0.3)
-        check("the card closes and the field empties", !exists("task-drafts") && (text("add-task-field")?.isEmpty ?? false))
+        check("the card closes, the field empties and a toast offers Undo",
+              !exists("task-drafts") && (text("add-task-field")?.isEmpty ?? false) && exists("toast"))
         window.makeFirstResponder(nil)
         await pause()
         await menuKey("z")
@@ -218,7 +296,12 @@ final class SelfTest {
         await click("add-task-field")
         await type("再来一次")
         await click("add-task-ai")
+        await pressEscape()
         await pause(0.6)
+        check("Escape while the text is read closes the card", !exists("task-drafts"))
+        await click("add-task-ai")
+        await pause(0.6)
+        await click("add-task-field")
         await pressEscape()
         await pause(0.3)
         check("Escape closes the card", !exists("task-drafts"))

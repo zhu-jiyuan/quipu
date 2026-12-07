@@ -1,8 +1,9 @@
 import Foundation
 import TodoCore
 
-/// Asks OpenAI to split a longer text into tasks, and which models the key can use. The prompt and
-/// the reading of the answer live in `DraftingPrompt`; this is only the requests and their envelope.
+/// Asks OpenAI to turn a text into tasks or to change the drafts it made, and which models the key can
+/// use. The prompt and the reading of the answer live in `DraftingPrompt`; this is only the requests
+/// and their envelope.
 enum OpenAIDrafter {
     static let defaultModel = "gpt-6-luna"
 
@@ -13,15 +14,22 @@ enum OpenAIDrafter {
         var errorDescription: String? { message }
     }
 
-    static func request(for text: String, prompt: DraftingPrompt, key: String, model: String, reasoning: Bool) throws -> URLRequest {
+    /// With `revising`, the drafts go back as the model's earlier answer, followed by the change asked for.
+    static func request(
+        for text: String, revising: (answer: String, change: String)?, prompt: DraftingPrompt, key: String, model: String, reasoning: Bool
+    ) throws -> URLRequest {
         var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!, timeoutInterval: 60)
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var input = [["role": "user", "content": text]]
+        if let revising {
+            input += [["role": "assistant", "content": revising.answer], ["role": "user", "content": revising.change]]
+        }
         var body: [String: Any] = [
             "model": model,
             "instructions": prompt.instructions,
-            "input": text,
+            "input": input,
             "store": false,
             "text": ["format": ["type": "json_schema", "name": "tasks", "schema": prompt.schema, "strict": true]],
         ]

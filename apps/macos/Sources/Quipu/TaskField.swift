@@ -35,7 +35,11 @@ struct TaskField: NSViewRepresentable {
         field.textColor = textColor
         if coordinator.focusRequest != focusRequest {
             coordinator.focusRequest = focusRequest
-            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+            DispatchQueue.main.async {
+                guard field.window?.makeFirstResponder(field) == true else { return }
+                // Taking focus selects all the text, which the next keystroke would replace.
+                field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
+            }
         }
         coordinator.applyMarks(to: field)
     }

@@ -48,17 +48,20 @@ public struct DraftingPrompt {
             \(weeks.joined(separator: "\n"))
             Their lists: \(listNames.joined(separator: ", ")).
 
-            - One item per separate thing to do. Leave out text that is not something to do.
+            - One item per goal. What one goal takes (things to prepare, buy, book or check) are steps of that item, not items of their own. Leave out text that is not something to do.
             - A title is a short action in the language the person used, without the date, time, repeat, list or tag words.
-            - Only when the text presents several parts of one job, make them steps of that item.
+            - steps: the actions it takes, short and in order, only when it has parts, else empty.
             - due: the day it should be done, looked up in the weeks above ("next Friday"/"下周五" is Friday of next week). A deadline ("by Friday", "before Sunday", "周日之前", "月底前") is due on that day itself. Null when no day is said.
             - remind: only when a time of day is said, as that day and time. If a time has no day, use today if the time is still ahead, otherwise tomorrow, and set due to that day too.
             - repeat: only when the text says it repeats. When it repeats with no day said, due is the first time it happens.
             - list: one of their lists only when the text names it or the item obviously belongs there, else null.
             - important: only when the text says it is urgent or important.
             - tags: words written as #tag, without the #.
-            - note: details worth keeping that are not the title, else empty.
+            - note: details worth keeping that are not actions (who asked, what to focus on, where), else empty.
             - Never add things the text does not ask for.
+            - summary: empty.
+
+            They may answer your items with a change they want. Then apply that change to the items as they are now, which may include their own edits, and keep everything else as it is. Do what the change asks even where the text said nothing about it; a reminder asked for without a time is at 09:00 on the due day. summary: one short sentence in their language saying what you changed, or why nothing changed.
             """
     }
 
@@ -90,15 +93,44 @@ public struct DraftingPrompt {
             ],
         ]
         return [
-            "type": "object", "additionalProperties": false, "required": ["tasks"],
-            "properties": ["tasks": ["type": "array", "items": item]],
+            "type": "object", "additionalProperties": false, "required": ["tasks", "summary"],
+            "properties": ["tasks": ["type": "array", "items": item], "summary": ["type": "string"]],
         ]
+    }
+
+    /// Drafts written as an answer of the model's own, so it can be asked to change them.
+    public func answer(_ drafts: [TaskDraft]) -> String {
+        let tasks = drafts.map { draft -> [String: Any] in
+            [
+                "title": draft.title,
+                "due": draft.dueDay.map { $0.description as Any } ?? NSNull(),
+                "remind": draft.reminderAt.map { formatter("yyyy-MM-dd'T'HH:mm").string(from: $0) as Any } ?? NSNull(),
+                "repeat": draft.recurrence.map { rule -> Any in
+                    ["unit": rule.unit.rawValue, "interval": rule.interval,
+                     "weekdays": rule.unit == .week ? rule.weekdays.sorted().map { Self.weekdayNames[$0 - 1] } : []]
+                } ?? NSNull(),
+                "list": lists.first { $0.id == draft.listID }.map { $0.name as Any } ?? NSNull(),
+                "steps": draft.steps,
+                "important": draft.isImportant,
+                "tags": draft.categories,
+                "note": draft.note,
+            ]
+        }
+        let data = try! JSONSerialization.data(withJSONObject: ["tasks": tasks, "summary": ""], options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
     }
 
     private static let weekdayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
 
+    public struct Reply: Equatable, Sendable {
+        public var drafts: [TaskDraft]
+        /// What a change did, in the person's language. Empty for a first reading.
+        public var summary: String
+    }
+
     private struct Answer: Decodable {
         let tasks: [Item]
+        let summary: String
     }
 
     private struct Item: Decodable {
@@ -124,9 +156,10 @@ public struct DraftingPrompt {
     }
 
     /// Reads the model's answer. Values that do not parse are dropped rather than guessed at.
-    public func drafts(fromJSON data: Data) throws -> [TaskDraft] {
+    public func reply(fromJSON data: Data) throws -> Reply {
         let today = Day(now, calendar: calendar)
-        return try JSONDecoder().decode(Answer.self, from: data).tasks.compactMap { item in
+        let answer = try JSONDecoder().decode(Answer.self, from: data)
+        let drafts = answer.tasks.compactMap { item -> TaskDraft? in
             let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty else { return nil }
             let reminder = item.remind.flatMap { formatter("yyyy-MM-dd'T'HH:mm").date(from: $0) }
@@ -145,6 +178,7 @@ public struct DraftingPrompt {
             if draft.dueDay == nil, draft.recurrence != nil { draft.dueDay = today }
             return draft
         }
+        return Reply(drafts: drafts, summary: answer.summary.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func recurrence(_ rule: Rule) -> Recurrence? {
