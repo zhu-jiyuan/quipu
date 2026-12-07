@@ -16,6 +16,7 @@ final class AppModel {
     var search = ""
     var showSuggestions = false
     var showSidebar = true
+    var showRecap = false
     var stayInFront = false
 
     /// Bumped by menu commands. Views watch these to move keyboard focus.
@@ -288,28 +289,50 @@ final class AppModel {
 
     var canDraftWithAI: Bool { !openAIKey.isEmpty }
 
-    /// Reads `text` into drafts, or with `revising`, asks for a change to drafts read from it.
+    private func ask(
+        instructions: String, input: [[String: String]], schema: (name: String, value: [String: Any]), timeout: TimeInterval = 60
+    ) async throws -> Data {
+        func send(reasoning: Bool) async throws -> Data {
+            let request = try OpenAIDrafter.request(
+                instructions: instructions, input: input, schema: schema,
+                key: openAIKey, model: openAIModel, reasoning: reasoning, timeout: timeout
+            )
+            let (data, response) = try await aiTransport(request)
+            return try OpenAIDrafter.answer(from: data, response: response)
+        }
+        do {
+            return try await send(reasoning: true)
+        } catch let failure as OpenAIDrafter.Failure where failure.param == "reasoning.effort" {
+            // Models that do not reason refuse the setting.
+            return try await send(reasoning: false)
+        }
+    }
+
+    /// Reads `text` into drafts, or with `revising`, asks for a change to drafts read from it: they go
+    /// back as the model's own earlier answer, followed by the change.
     func draftTasks(from text: String, revising: (drafts: [TaskDraft], change: String)? = nil) async throws -> DraftingPrompt.Reply {
         let lists = store.state.lists.values
             .map { (name: displayTitle($0), id: $0.id) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let prompt = DraftingPrompt(now: store.now(), calendar: store.calendar, lists: lists)
-        let revision = revising.map { (answer: prompt.answer($0.drafts), change: $0.change) }
-        func ask(reasoning: Bool) async throws -> Data {
-            let request = try OpenAIDrafter.request(
-                for: text, revising: revision, prompt: prompt, key: openAIKey, model: openAIModel, reasoning: reasoning
-            )
-            let (data, response) = try await aiTransport(request)
-            return try OpenAIDrafter.answer(from: data, response: response)
+        var input = [["role": "user", "content": text]]
+        if let revising {
+            input += [["role": "assistant", "content": prompt.answer(revising.drafts)], ["role": "user", "content": revising.change]]
         }
-        let answer: Data
-        do {
-            answer = try await ask(reasoning: true)
-        } catch let failure as OpenAIDrafter.Failure where failure.param == "reasoning.effort" {
-            // Models that do not reason refuse the setting.
-            answer = try await ask(reasoning: false)
-        }
-        return try prompt.reply(fromJSON: answer)
+        return try prompt.reply(fromJSON: try await ask(instructions: prompt.instructions, input: input, schema: ("tasks", prompt.schema)))
+    }
+
+    /// A recap's words, kept for each set of tasks, so going back to a period asks nothing again.
+    @ObservationIgnored private var recapWritings: [String: RecapPrompt.Writing] = [:]
+
+    func writeRecap(_ prompt: RecapPrompt) async throws -> RecapPrompt.Writing {
+        let input = prompt.input
+        if let writing = recapWritings[input] { return writing }
+        // A year of tasks with their notes is a long read.
+        let answer = try await ask(instructions: prompt.instructions, input: [["role": "user", "content": input]], schema: ("recap", prompt.schema), timeout: 300)
+        let writing = try prompt.writing(fromJSON: answer)
+        recapWritings[input] = writing
+        return writing
     }
 
     func openAIModels() async throws -> [String] {

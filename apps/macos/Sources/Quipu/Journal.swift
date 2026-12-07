@@ -48,6 +48,16 @@ struct Journal {
         return theme.color(color).luminance > 0.3 ? Color(dark) : .white
     }
 
+    /// Text on a field of the accent colour.
+    var onAccent: Color {
+        let inkIsDark = theme.foreground.luminance < theme.background.luminance
+        let (dark, light) = inkIsDark ? (theme.foreground, theme.background) : (theme.background, theme.foreground)
+        return Color(theme.accent.luminance > 0.45 ? dark : light)
+    }
+
+    /// A rubber stamp's ink: the coral sticker colour, deep enough to read as a stamp.
+    var stamp: Color { Color(theme.color(.coral).mixed(with: theme.foreground, 0.22)) }
+
     var body: Font { Font(bodyFont as CTFont) }
     var small: Font { font(bodyDescriptor, size: bodySize - 2) { NSFont.systemFont(ofSize: $0) } }
     /// The body face for AppKit views.

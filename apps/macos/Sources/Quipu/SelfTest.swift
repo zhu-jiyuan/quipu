@@ -1,4 +1,5 @@
 import AppKit
+import PDFKit
 import SwiftUI
 import TodoCore
 
@@ -59,6 +60,7 @@ final class SelfTest {
         await undoAndRedo()
         await deletingWithUndo()
         await draftingWithAI()
+        await recap()
         await lists()
         await search()
         await suggestions()
@@ -308,6 +310,83 @@ final class SelfTest {
         selectAllInField()
         (window.firstResponder as? NSTextView)?.deleteBackward(nil)
         await pause()
+    }
+
+    private func recap() async {
+        let today = store.today
+        func total(_ period: RecapPeriod) -> String {
+            "\(model.queries.recap(from: period.start(today: today, calendar: store.calendar), through: today).tasks.count)"
+        }
+        // Something done today with steps and a note, for the words to draw on.
+        guard let notable = store.addTask(title: "Move house", to: .myDay) else { return check("a task to recap", false) }
+        _ = store.addStep(title: "Pack boxes", task: notable)
+        store.setNote("37 boxes, I counted", task: notable)
+        store.toggleCompleted([notable])
+
+        let transport = model.aiTransport
+        var asked: [String] = []
+        let voices = Dictionary(uniqueKeysWithValues: RecapPrompt.Tone.allCases.map { tone -> (String, Any) in
+            (tone.rawValue, ["titles": ["\(tone.rawValue) A", "\(tone.rawValue) B"], "comments": ["\(tone.rawValue) note"], "captions": ["\(tone.rawValue) caption"]])
+        })
+        let words = String(data: try! JSONSerialization.data(withJSONObject: [
+            "voices": voices, "picks": [["n": 1, "reason": "37 boxes"]], "keywords": ["moving"],
+        ]), encoding: .utf8)!
+        let envelope = try! JSONSerialization.data(withJSONObject: ["output": [["type": "message", "content": [["type": "output_text", "text": words]]]]])
+        model.aiTransport = { request in
+            asked.append(request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "")
+            return (envelope, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        store.settings.openAIKey = "test-key"
+        defer {
+            model.aiTransport = transport
+            store.settings.openAIKey = ""
+            store.deleteTasks([notable])
+        }
+
+        await click("sidebar-recap")
+        await pause(0.5)
+        guard let sheet = window.attachedSheet else { return check("the recap opens as a sheet", false) }
+        check("the recap opens on this week", exists("recap-sheet") && text("recap-total") == total(.week))
+        await pause(1.5)
+        check("its words are asked for with every task in full, steps and notes too",
+              asked.count == 1 && asked[0].contains("\"name\":\"recap\"") && asked[0].contains("37 boxes, I counted") && asked[0].contains("Pack boxes"))
+        check("the title and note are the ones written for the period", text("recap-title") == "proud A" && text("recap-comment") == "proud note")
+        await click("recap-tone-wry", in: sheet)
+        check("another tone changes the words without asking again", text("recap-title") == "wry A" && text("recap-comment") == "wry note" && asked.count == 1)
+        await click("recap-again", in: sheet)
+        check("Another gives the next title", text("recap-title") == "wry B")
+        await click("recap-today", in: sheet)
+        await pause(0.4)
+        check("Today counts what was done today", text("recap-total") == total(.today) && asked.count == 2)
+        await click("recap-year", in: sheet)
+        await pause(0.4)
+        check("This year counts the whole year", text("recap-total") == total(.year))
+        await click("recap-week", in: sheet)
+        await pause(0.4)
+        check("going back to a period asks nothing again", asked.count == 3)
+        await pause(3)
+        await snapshot("13-recap", of: sheet)
+
+        let count = store.state.tasks.count
+        let ids = store.addTasks((1...90).map { TaskDraft(title: "Done thing \($0)") }, to: .myDay)
+        store.toggleCompleted(ids)
+        let year = model.queries.recap(from: RecapPeriod.year.start(today: today, calendar: store.calendar), through: today)
+        let content = RecapContent(model: model, recap: year, period: .year, writing: nil, tone: .proud, variant: 0)
+        let data = ReceiptPrinter.pdf(content, journal: .standard, paper: CGSize(width: 595, height: 842))
+        try? data.write(to: output.appendingPathComponent("13-recap.pdf"))
+        check("the printed receipt lists everything, over as many pages as it takes", (PDFDocument(data: data)?.pageCount ?? 0) >= 4)
+        let renderer = ImageRenderer(content: PosterView(content: content).journal(.standard))
+        renderer.scale = 3
+        let picture = renderer.cgImage
+        check("the picture to share is 1080 × 1440", picture?.width == 1080 && picture?.height == 1440)
+        if let picture { try? NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("13-recap-picture.png")) }
+        store.undo()
+        store.undo()
+        check("the receipt's test tasks are gone again", store.state.tasks.count == count)
+
+        await click("recap-close", in: sheet)
+        await pause(0.4)
+        check("Close puts the recap away", window.attachedSheet == nil)
     }
 
     private func completingAndStarring() async {
@@ -570,7 +649,8 @@ final class SelfTest {
     }
 
     /// Clicks the centre of an element with real mouse events, so that hit testing decides what happens.
-    private func click(_ identifier: String) async {
+    private func click(_ identifier: String, in target: NSWindow? = nil) async {
+        let window = target ?? self.window
         guard let frame = TestRegistry.visible(identifier)?.frame else {
             check("element exists: \(identifier)", false)
             return
@@ -583,12 +663,12 @@ final class SelfTest {
         window.makeKeyAndOrderFront(nil)
         // NSTableView handles mouse-down in a tracking loop that pulls the mouse-up from the event
         // queue, so the up has to be queued before the down is delivered.
-        NSApp.postEvent(mouseEvent(.leftMouseUp, at: point), atStart: false)
-        NSApp.sendEvent(mouseEvent(.leftMouseDown, at: point))
+        NSApp.postEvent(mouseEvent(.leftMouseUp, at: point, in: window), atStart: false)
+        NSApp.sendEvent(mouseEvent(.leftMouseDown, at: point, in: window))
         await pause()
     }
 
-    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent {
+    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) -> NSEvent {
         NSEvent.mouseEvent(
             with: type,
             location: point,
@@ -684,8 +764,9 @@ final class SelfTest {
         check("no two menu items share a shortcut (\(duplicates.sorted()))", duplicates.isEmpty)
     }
 
-    private func snapshot(_ name: String) async {
+    private func snapshot(_ name: String, of target: NSWindow? = nil) async {
         await pause(0.3)
+        let window = target ?? self.window
         guard let view = window.contentView?.superview ?? window.contentView,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
             check("snapshot \(name)", false)

@@ -277,6 +277,15 @@ struct SidebarView: View {
             .buttonStyle(.plain)
             .testID("new-list")
             Spacer(minLength: 0)
+            Button { model.showRecap = true } label: {
+                Image(systemName: "receipt")
+                    .foregroundStyle(journal.muted)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(L("Recap: what was done, as a receipt to print (⌘⇧P)"))
+            .testID("sidebar-recap")
             Button { model.newGroup() } label: {
                 Image(systemName: "folder.badge.plus")
                     .foregroundStyle(journal.muted)

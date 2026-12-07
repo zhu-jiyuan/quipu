@@ -194,6 +194,111 @@ private func parse(_ text: String) -> TaskDraft {
     }
 }
 
+@Suite struct RecapTests {
+    @Test func periodsRunFromTheirFirstDay() {
+        let wednesday = Day(year: 2026, month: 11, day: 4)
+        #expect(RecapPeriod.today.start(today: wednesday, calendar: utc) == wednesday)
+        #expect(RecapPeriod.week.start(today: wednesday, calendar: utc) == today)
+        #expect(RecapPeriod.week.start(today: today, calendar: utc) == today)
+        #expect(RecapPeriod.month.start(today: wednesday, calendar: utc) == Day(year: 2026, month: 11, day: 1))
+        #expect(RecapPeriod.year.start(today: wednesday, calendar: utc) == Day(year: 2026, month: 1, day: 1))
+    }
+
+    @Test func countsWhatWasDoneInThePeriod() throws {
+        let store = try makeStore()
+        let home = store.createList(title: "Home")
+        let inbox = store.state.inbox!.id
+        var completions: [ID: Date] = [:]
+        func add(_ title: String, to list: ID, doneAt day: Int?, hour: Int = 9) -> ID {
+            let id = store.addTask(title: title, to: .list(list))!
+            if let day { completions[id] = utc.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour))! }
+            return id
+        }
+        let shop = add("Shop", to: home, doneAt: 3, hour: 18)
+        _ = add("Rent", to: inbox, doneAt: 3, hour: 8)
+        _ = add("Bins", to: home, doneAt: 5)
+        _ = add("Too early", to: home, doneAt: 1)
+        _ = add("Too late", to: home, doneAt: 9)
+        _ = add("Open", to: home, doneAt: nil)
+        let milk = store.addStep(title: "Milk", task: shop)!
+        _ = store.addStep(title: "Eggs", task: shop)
+        store.toggleStep(milk)
+        store.toggleImportant([shop])
+        var state = store.state
+        for (id, date) in completions { state.tasks[id]?.completedAt = date }
+
+        let recap = Queries(state: state, settings: AppSettings(), today: today, calendar: utc)
+            .recap(from: Day(year: 2026, month: 11, day: 2), through: Day(year: 2026, month: 11, day: 8))
+        #expect(recap.tasks.map(\.title) == ["Rent", "Shop", "Bins"])
+        #expect(recap.lists == [Recap.ListCount(listID: home, count: 2), Recap.ListCount(listID: inbox, count: 1)])
+        #expect(recap.important == 1 && recap.steps == 1)
+        #expect(recap.activeDays == 2)
+        #expect(recap.busiestDay == Day(year: 2026, month: 11, day: 3) && recap.busiestCount == 2)
+        #expect(recap.byHour[18] == 1 && recap.byHour[8] == 1 && recap.byHour[9] == 1)
+        #expect(recap.earliest.map { utc.component(.hour, from: $0) } == 8 && recap.latest.map { utc.component(.hour, from: $0) } == 18)
+    }
+
+    @Test func comparesWithTheStretchBefore() {
+        let start = Day(year: 2026, month: 11, day: 2), end = Day(year: 2026, month: 11, day: 4)
+        #expect(RecapPeriod.comparison(for: .week, start: start, end: end, calendar: utc) == (Day(year: 2026, month: 10, day: 30), Day(year: 2026, month: 11, day: 1)))
+        #expect(RecapPeriod.comparison(for: nil, start: start, end: end, calendar: utc).start == Day(year: 2026, month: 10, day: 30))
+        #expect(RecapPeriod.comparison(for: .month, start: Day(year: 2026, month: 3, day: 1), end: Day(year: 2026, month: 3, day: 31), calendar: utc)
+            == (Day(year: 2026, month: 2, day: 1), Day(year: 2026, month: 2, day: 28)))
+        #expect(RecapPeriod.comparison(for: .year, start: Day(year: 2026, month: 1, day: 1), end: end, calendar: utc).end == Day(year: 2025, month: 11, day: 4))
+    }
+
+    @Test func streaksCountDaysInARow() throws {
+        let store = try makeStore()
+        let list = store.createList(title: "Home")
+        for index in 0..<5 { _ = store.addTask(title: "Task \(index)", to: .list(list)) }
+        var state = store.state
+        // Done on Oct 30, 31, Nov 1, 2 and 4; nothing yet on Nov 5.
+        let ids = state.tasks.values.sorted { $0.title < $1.title }.map(\.id)
+        for (id, day) in zip(ids, [(10, 30), (10, 31), (11, 1), (11, 2), (11, 4)]) {
+            state.tasks[id]?.completedAt = utc.date(from: DateComponents(year: 2026, month: day.0, day: day.1, hour: 12))!
+        }
+        let queries = Queries(state: state, settings: AppSettings(), today: today, calendar: utc)
+        let upToTuesday = queries.recap(from: Day(year: 2026, month: 11, day: 2), through: Day(year: 2026, month: 11, day: 3),
+                                        comparedWith: (Day(year: 2026, month: 10, day: 31), Day(year: 2026, month: 11, day: 1)))
+        #expect(upToTuesday.streak == 4 && upToTuesday.longestStreak == 1 && upToTuesday.previousCount == 2)
+        let upToThursday = queries.recap(from: Day(year: 2026, month: 10, day: 26), through: Day(year: 2026, month: 11, day: 5))
+        #expect(upToThursday.streak == 1 && upToThursday.longestStreak == 4)
+    }
+
+    @Test func promptCarriesEveryTaskInFull() throws {
+        let store = try makeStore()
+        let home = store.createList(title: "Home")
+        let id = store.addTask(title: "Move house", to: .list(home))!
+        _ = store.addStep(title: "Pack boxes", task: id)
+        store.setNote("37 boxes, I counted", task: id)
+        var state = store.state
+        state.tasks[id]?.completedAt = utc.date(from: DateComponents(year: 2026, month: 11, day: 3, hour: 21, minute: 5))!
+        state.tasks[id]?.createdAt = utc.date(from: DateComponents(year: 2026, month: 10, day: 14, hour: 9))!
+        let recap = Queries(state: state, settings: AppSettings(), today: today, calendar: utc)
+            .recap(from: today, through: Day(year: 2026, month: 11, day: 8))
+        let prompt = RecapPrompt(recap: recap, state: state, calendar: utc, language: "English", periodName: "This week", listNames: [home: "Home"])
+        let input = try JSONSerialization.jsonObject(with: Data(prompt.input.utf8)) as! [String: Any]
+        let task = (input["tasks"] as! [[String: Any]])[0]
+        #expect(task["title"] as? String == "Move house" && task["list"] as? String == "Home")
+        #expect(task["note"] as? String == "37 boxes, I counted" && task["waited_days"] as? Int == 20)
+        #expect(task["done"] as? String == "2026-11-03 Tue 21:05")
+        #expect((task["steps"] as? [[String: Any]])?.first?["title"] as? String == "Pack boxes")
+        #expect(JSONSerialization.isValidJSONObject(prompt.schema))
+
+        let answer = #"""
+            {"voices": {"proud": {"titles": [" Box master "], "comments": ["37 boxes."], "captions": ["Moved."]},
+                        "humble": {"titles": [], "comments": [], "captions": []}, "poetic": {"titles": [], "comments": [], "captions": []},
+                        "wry": {"titles": [], "comments": [""], "captions": []}},
+             "picks": [{"n": 1, "reason": "37 boxes"}, {"n": 9, "reason": "none"}, {"n": 1, "reason": "twice"}],
+             "keywords": ["#moving", "boxes"]}
+            """#
+        let writing = try prompt.writing(fromJSON: Data(answer.utf8))
+        #expect(writing.voices[.proud]?.titles == ["Box master"] && writing.voices[.wry]?.comments == [])
+        #expect(writing.picks == [RecapPrompt.Pick(taskID: id, reason: "37 boxes")])
+        #expect(writing.keywords == ["moving", "boxes"])
+    }
+}
+
 @Suite struct RecurrenceTests {
     @Test func monthlyClampsToMonthEnd() {
         let next = Recurrence.monthly.next(after: Day(year: 2027, month: 1, day: 31), calendar: utc)

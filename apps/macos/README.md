@@ -33,6 +33,24 @@ directory. With none there, `OPENAI_API_KEY` from the environment is used: for d
 from the list Settings fetches for the key; models that do not reason are asked without the effort
 setting.
 
+## Recap
+
+⌘⇧P, or the receipt at the foot of the sidebar, looks back over a period: today, this week, this
+month, this year or any two days. A little printer feeds out a receipt in the current theme: a title
+for the period, a note from the cashier, the total against the period before, picks, totals by list,
+a chart, the streak, the earliest and latest finish. The stamp comes down and stickers fly; with
+Reduce Motion on, it is all there at once.
+
+With an OpenAI key, the title, the note, the picks, the keywords and a caption to post are written
+from every task done in the period, steps and notes included, in four tones with three takes each,
+in one request per period (a year of about 1,300 tasks is roughly 80,000 tokens and ten seconds).
+The words never say how they were written. Without a key, or if the request fails, plain words from
+the figures take their place.
+
+Save picture puts a 1080 × 1440 picture in Downloads; Copy picture and Share… hand it on. Print
+receipt… prints the whole receipt with the full list, on as many pages as it takes. Steps keep no
+time of their own, so they count with their task.
+
 ## Themes
 
 The look comes from plain files in the data directory, in [Ghostty](https://ghostty.org)'s syntax.
@@ -74,6 +92,7 @@ Sources/Quipu
   OpenAIDrafter         The requests that draft tasks from a text and change them
   DraftCard             The drafts to edit, or to have AI change, before adding
   *View, TaskRow        Sidebar | task pane | detail or suggestions
+  RecapView, Receipt    The recap: its printer and motion, the receipt, the picture to share, printing
   SystemServices        Notifications, ⌃⌥Space quick add, Dock badge
   ThemeStore, Journal   Theme and config files, hot reload; paper and sticker views
   SelfTest              Debug-only end-to-end driver
@@ -93,4 +112,4 @@ scripts/                Bundle building, icon drawing, self-test runner
 | ⌘⇧E | Rename list | ⌘⇧D | Hide or show completed |
 | ⌘1 / ⌘2 | Normal / minified view | ⌘⌥0 | Toggle suggestions |
 | ⌃⌥Space | Quick add, system-wide | ⌘P | Print list |
-| ⌘↩ | Draft tasks from the add field's text with AI | | |
+| ⌘↩ | Draft tasks from the add field's text with AI | ⌘⇧P | Recap: print what was done |

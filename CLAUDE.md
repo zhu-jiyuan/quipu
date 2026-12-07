@@ -57,7 +57,8 @@ Store methods also encode container semantics (e.g. `addTask` in Important stars
 smart lists file into the inbox).
 
 **Reads.** `Queries` (built from state + settings + today) computes smart lists, sorting, Planned date
-buckets, My Day suggestions and grouped search. Keep derived views here, not in the UI.
+buckets, My Day suggestions, grouped search and the recap of a period (`Recap.swift`). Keep derived
+views here, not in the UI.
 
 **Persistence.** `Database` is a thin sqlite3 wrapper. Schema changes are appended to the `migrations`
 array; `PRAGMA user_version` tracks what has been applied. `AppSettings` (in Queries.swift) is not in
@@ -78,7 +79,8 @@ holds the instructions, the JSON Schema, the reading of the answer and `answer(_
 drafts back as the model's own answer so a change can be asked for as a follow-up turn.
 `OpenAIDrafter` (app) sends it, only when asked and only with a key (settings, else `OPENAI_API_KEY`),
 and lists the models Settings offers. Models that do not reason refuse `reasoning.effort`;
-`AppModel.draftTasks` then asks again without it. In `DraftCard.swift`, `Drafting` keeps each AI
+`AppModel.draftTasks` then asks again without it. `RecapPrompt` (core) does the same for a recap's
+words, sending every task of the period in full; `AppModel.writeRecap` keeps answers per input. In `DraftCard.swift`, `Drafting` keeps each AI
 answer as a version (undo, the source text for the stale warning) and `DraftItem.marked` tints what a
 change touched. `store.addTasks` adds any number of drafts as one undo step.
 

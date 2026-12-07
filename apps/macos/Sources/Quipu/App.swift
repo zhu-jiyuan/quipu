@@ -103,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct ContentView: View {
     @Bindable var model: AppModel
     let services: QuipuApp.Services
+    @Environment(\.journal) private var journal
 
     @State private var sidebarWidth: CGFloat = 270
     @State private var detailWidth: CGFloat = 330
@@ -136,6 +137,7 @@ struct ContentView: View {
         .background(PaperBackground())
         .overlay(alignment: .bottom) { errorBanner }
         .overlay(alignment: .bottom) { toast }
+        .sheet(isPresented: $model.showRecap) { RecapSheet(model: model).journal(journal) }
         .onChange(of: model.store.settings) { model.saveSettings() }
         .onChange(of: model.store.state) {
             syncSystemServices()
@@ -285,6 +287,12 @@ struct AppCommands: Commands {
                 .keyboardShortcut("l")
             Button(L("New Group")) { model.newGroup() }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
+            Divider()
+            Button(L("Recap…")) {
+                model.bringToFront()
+                model.showRecap = true
+            }
+            .keyboardShortcut("p", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .undoRedo) {
             Button(L("Undo")) { model.undo() }.keyboardShortcut("z")

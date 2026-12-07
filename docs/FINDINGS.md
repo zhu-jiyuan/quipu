@@ -61,6 +61,13 @@ Deliberate departures:
   that sends anything off the Mac, so it stays off until a key is entered, and runs only when asked:
   ⌘↩, a suggestion or a typed change, each sending the text and the drafts as they are. Settings
   also asks OpenAI which models the key can use, sending only the key.
+- Recap, which the original does not have: the tasks completed in a period, printed as a receipt in
+  the current theme, made to be shared. It counts a task on the day it was completed; a repeating
+  task leaves one done copy per time, so each counts. Steps have no completion time and count with
+  their task. A period is compared with the same days a month or a year back for those, else with as
+  many days just before. With a key, its words are written from every task in full (steps and notes
+  included, nothing capped), which sends them to OpenAI; Settings says so, the recap itself does not
+  mention AI.
 - The look is this app's own: a paper journal with die-cut stickers, not the original's photo and
   gradient list backgrounds. Per-list themes are gone. Each list has a sticker (shape and colour)
   instead, and the whole app follows one theme file (see `apps/macos/README.md`).
