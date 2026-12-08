@@ -11,7 +11,7 @@ enum DemoData {
 
         let work = store.createList(title: "Work", sticker: Sticker(.heart, .pink))
         let home = store.createList(title: "Home", sticker: Sticker(.circle, .sage))
-        let group = store.createGroup(name: "Projects")
+        let group = store.createGroup(name: "Projects", color: .blue, icon: .briefcase)
         let launch = store.createList(title: "Launch plan", group: group, sticker: Sticker(.star, .butter))
 
         let report = store.addTask(title: "Finish the quarterly report", to: .list(work))!

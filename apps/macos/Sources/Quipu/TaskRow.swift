@@ -41,7 +41,7 @@ struct TaskRow: View {
         .background {
             if hovering && !isSelected {
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(journal.card.opacity(0.6))
+                    .fill(journal.ink.opacity(0.06))
                     .padding(.horizontal, -6)
             }
         }

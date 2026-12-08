@@ -156,13 +156,14 @@ struct TaskPaneView: View {
             .tag(task.id)
             .listRowInsets(EdgeInsets(top: 1.5, leading: 18, bottom: 1.5, trailing: 18))
             .listRowSeparator(.hidden)
+            .itemProvider { NSItemProvider(object: dragPayload(tasks: dragged) as NSString) }
+            // Last: a drag modifier after it would hide the row background from the List.
             .listRowBackground(
                 Color.clear
-                    .labelSticker(isSelected, cornerRadius: 12)
+                    .labelSticker(isSelected, cornerRadius: 12, edge: journal.inkBlue)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 2)
             )
-            .itemProvider { NSItemProvider(object: dragPayload(tasks: dragged) as NSString) }
     }
 
     private var isInSingleList: Bool {
@@ -320,7 +321,7 @@ private struct TaskHeader: View {
     }
 
     private var plannedFilter: some View {
-        Menu {
+        RowMenu {
             ForEach(PlannedFilter.allCases, id: \.self) { filter in
                 Button {
                     store.settings.plannedFilter = filter
@@ -333,16 +334,18 @@ private struct TaskHeader: View {
                 }
             }
         } label: {
-            Label(Self.filterTitle(store.settings.plannedFilter), systemImage: "line.3.horizontal.decrease")
+            HStack(spacing: 5) {
+                Image(systemName: "line.3.horizontal.decrease")
+                Text(Self.filterTitle(store.settings.plannedFilter))
+                Image(systemName: "chevron.down").imageScale(.small).fontWeight(.semibold)
+            }
+            .foregroundStyle(journal.ink(on: .blue))
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(Capsule().fill(journal.sticker(.blue)))
+            .overlay(Capsule().strokeBorder(journal.stickerBorder, lineWidth: journal.stickers ? 2.5 : 0))
         }
-        .menuStyle(.borderlessButton)
         .fixedSize()
-        .foregroundStyle(journal.ink(on: .blue))
-        .tint(journal.ink(on: .blue))
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(Capsule().fill(journal.sticker(.blue)))
-        .overlay(Capsule().strokeBorder(journal.stickerBorder, lineWidth: journal.stickers ? 2.5 : 0))
         .testID("planned-filter")
     }
 
@@ -358,7 +361,7 @@ private struct TaskHeader: View {
     }
 
     private var listOptions: some View {
-        Menu {
+        RowMenu {
             if queries.allowsSorting(container) {
                 Menu(L("Sort by")) { sortMenu }
             }
@@ -376,15 +379,11 @@ private struct TaskHeader: View {
             }
         } label: {
             Image(systemName: "ellipsis")
+                .foregroundStyle(journal.ink(on: .sage))
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(journal.sticker(.sage)))
+                .overlay(Circle().strokeBorder(journal.stickerBorder, lineWidth: journal.stickers ? 2.5 : 0))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundStyle(journal.ink(on: .sage))
-        .tint(journal.ink(on: .sage))
-        .frame(width: 30, height: 30)
-        .background(Circle().fill(journal.sticker(.sage)))
-        .overlay(Circle().strokeBorder(journal.stickerBorder, lineWidth: journal.stickers ? 2.5 : 0))
         .rotationEffect(.degrees(journal.stickers ? -6 : 0))
         .help(L("List options"))
         .testID("list-options")

@@ -73,6 +73,10 @@ public final class Database {
         ALTER TABLE lists DROP COLUMN theme;
         UPDATE lists SET sticker_shape = 'square' WHERE is_inbox = 1;
         """,
+        """
+        ALTER TABLE list_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'blue';
+        ALTER TABLE list_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder';
+        """,
     ]
 
     public init(path: String) throws {
@@ -188,8 +192,11 @@ public final class Database {
 
     public func load() throws -> TodoState {
         var state = TodoState()
-        try query("SELECT id, name, position, is_expanded FROM list_groups") { r in
-            let group = ListGroup(id: r.string(0), name: r.string(1), position: r.double(2), isExpanded: r.bool(3))
+        try query("SELECT id, name, position, is_expanded, color, icon FROM list_groups") { r in
+            let group = ListGroup(
+                id: r.string(0), name: r.string(1), position: r.double(2), isExpanded: r.bool(3),
+                color: Sticker.Color(rawValue: r.string(4)) ?? .blue, icon: ListGroup.Icon(rawValue: r.string(5)) ?? .folder
+            )
             state.groups[group.id] = group
         }
         try query("""
@@ -278,15 +285,20 @@ public final class Database {
         }
     }
 
+    // ON CONFLICT DO UPDATE rather than INSERT OR REPLACE for rows with children: REPLACE deletes the
+    // old row first, which would cascade to the row's tasks or steps, or take a group's lists out of it.
     private func upsert(_ g: ListGroup) throws {
         try run(
-            "INSERT OR REPLACE INTO list_groups (id, name, position, is_expanded) VALUES (?,?,?,?)",
-            [.text(g.id), .text(g.name), .real(g.position), .bool(g.isExpanded)]
+            """
+            INSERT INTO list_groups (id, name, position, is_expanded, color, icon) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET
+                name=excluded.name, position=excluded.position, is_expanded=excluded.is_expanded,
+                color=excluded.color, icon=excluded.icon
+            """,
+            [.text(g.id), .text(g.name), .real(g.position), .bool(g.isExpanded), .text(g.color.rawValue), .text(g.icon.rawValue)]
         )
     }
 
-    // ON CONFLICT DO UPDATE rather than INSERT OR REPLACE for rows with children: REPLACE deletes the
-    // old row first, which would cascade to the row's tasks or steps.
     private func upsert(_ l: TaskList) throws {
         try run(
             """

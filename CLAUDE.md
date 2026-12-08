@@ -25,13 +25,13 @@ outside mise may fail for that reason.
 | `mise run macos:build` | Release build to `apps/macos/build/Quipu.app` (`scripts/build-app.sh`) |
 | `mise run macos:run` / `macos:demo` | Build and open; `demo` uses seeded data in `build/demo-data` |
 | `mise run macos:dev` | Debug build in the foreground on `build/demo-data`; `OPENAI_API_KEY` comes from the ignored `mise.local.toml` |
-| `mise run macos:self-test [OUTDIR] [app args]` | End-to-end test in a debug build; screenshots in `build/self-test`, exit code = failure count |
+| `mise run macos:self-test [SCENARIO...] [app args]` | End-to-end test in a debug build, all scenarios or the named ones (`recap lists`); screenshots in `build/self-test`, exit code = failure count. It takes the keyboard focus while it runs |
 | `mise run clean` | Remove build caches and test output |
 
 Tests use Swift Testing (`@Suite`, `@Test`), not XCTest. There is no linter configured.
 
 App flags: `--data-dir PATH` (keep away from real data in `~/Library/Application Support/Quipu`),
-`--seed-demo` (seed only if empty), `--self-test OUTDIR` (debug builds only).
+`--seed-demo` (seed only if empty), `--self-test OUTDIR [--only a,b]` (debug builds only).
 
 ## Architecture
 
@@ -95,6 +95,20 @@ Simplified Chinese, chosen from the system language. New UI strings need a `chin
 
 **Self-test.** `SelfTest.swift` (`#if DEBUG`) drives the real window by posting mouse/key events and
 finds controls via `.testID("...")` modifiers. When adding UI the scenario depends on, add a `testID`.
+Scenarios are named in `scenarios`; each starts from the seeded data on My Day and creates what it needs.
+Clicks need Quipu to keep the focus: a click logged with "not key" means another app came to the front,
+not that the app broke; rerun that scenario.
+
+## Choosing tests
+
+The self-test takes the keyboard focus from whatever the user is doing (a full run takes about 2 minutes),
+so pick tests by what a change touches instead of running everything:
+
+- Core logic: `mise run core:test` (no UI).
+- A UI change: only the scenarios that cover it (`mise run macos:self-test recap`, about 15 s), or just
+  a screenshot when only the look changed.
+- The full self-test only when a change cuts across many scenarios (the self-test itself, shared
+  views, the store), and say why before running it.
 
 ## Adding a platform
 

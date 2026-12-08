@@ -449,6 +449,21 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(store.state.lists[a]?.groupID == nil)
     }
 
+    @Test func groupsTakeTurnsThroughColoursAndKeepTheirLook() throws {
+        let store = try makeStore()
+        let colors = [store.createGroup(name: "A"), store.createGroup(name: "B")].map { store.state.groups[$0]!.color }
+        #expect(colors == Array(Sticker.Color.allCases.prefix(2)))
+        let group = store.createGroup(name: "C")
+        #expect(store.state.groups[group]?.icon == .folder)
+        let before = store.state
+        store.setGroupLook(group, color: .sage, icon: .leaf)
+        store.setGroupLook(group, color: .pink, icon: .leaf)
+        store.setGroupLook(group, color: .pink, icon: .book)
+        #expect(store.state.groups[group]?.color == .pink && store.state.groups[group]?.icon == .book)
+        store.undo()
+        #expect(store.state == before)
+    }
+
     @Test func reorderPlacesRowsBetweenNeighbours() throws {
         var settings = AppSettings()
         settings.addNewTasksOnTop = false
@@ -610,6 +625,7 @@ private func parse(_ text: String) -> TaskDraft {
             store.addAttachment(Attachment(taskID: id, name: "a.pdf", size: 12, addedAt: monday))
             store.setSort(SortOrder(type: .alphabetical, ascending: false), for: .list(list))
             store.setSticker(Sticker(.heart, .pink), list: list)
+            store.setGroupLook(group, color: .sage, icon: .leaf)
             expected = store.state
         }
         let reopened = try makeStore(try Database(path: path))
@@ -665,6 +681,7 @@ private func parse(_ text: String) -> TaskDraft {
             CREATE TABLE attachments (id TEXT PRIMARY KEY,
                 task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, name TEXT NOT NULL,
                 size INTEGER NOT NULL, added_at REAL NOT NULL);
+            INSERT INTO list_groups VALUES ('g', 'Projects', 0, 1);
             INSERT INTO lists VALUES ('inbox', 'Tasks', NULL, 0, 1, 'blue', 'manual', 1, 1, 0);
             INSERT INTO lists VALUES ('work', 'Work', NULL, 1, 0, 'teal', 'manual', 1, 1, 0);
             INSERT INTO tasks VALUES ('t', 'work', 'Keep me', '', 0, NULL, NULL, NULL, NULL, NULL, 0, NULL,
@@ -677,6 +694,7 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(state.lists["inbox"]?.sticker == Sticker(.square, .blue))
         #expect(state.lists["work"]?.sticker == Sticker(.circle, .blue))
         #expect(state.tasks["t"]?.title == "Keep me")
+        #expect(state.groups["g"]?.color == .blue && state.groups["g"]?.icon == .folder)
     }
 
     @Test func settingsFromAnOlderVersionKeepDefaults() throws {

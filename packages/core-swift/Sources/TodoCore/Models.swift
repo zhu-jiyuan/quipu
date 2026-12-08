@@ -118,16 +118,29 @@ public struct SortOrder: Hashable, Codable, Sendable {
 }
 
 public struct ListGroup: Identifiable, Hashable, Codable, Sendable {
+    /// What the group's folder sticker shows on it; `folder` shows nothing.
+    public enum Icon: String, CaseIterable, Codable, Sendable {
+        case folder, briefcase, house, book, graduationCap, heart, star, paperPlane, dumbbell
+        case palette, music, cart, code, leaf, camera, gift, flag, sparkles
+    }
+
     public var id: ID
     public var name: String
     public var position: Double
     public var isExpanded: Bool
+    public var color: Sticker.Color
+    public var icon: Icon
 
-    public init(id: ID = newID(), name: String, position: Double, isExpanded: Bool = true) {
+    public init(
+        id: ID = newID(), name: String, position: Double, isExpanded: Bool = true,
+        color: Sticker.Color = .blue, icon: Icon = .folder
+    ) {
         self.id = id
         self.name = name
         self.position = position
         self.isExpanded = isExpanded
+        self.color = color
+        self.icon = icon
     }
 }
 

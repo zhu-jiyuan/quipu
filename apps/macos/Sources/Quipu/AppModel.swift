@@ -24,7 +24,9 @@ final class AppModel {
     var focusSearch = 0
 
     var renamingList: ID?
-    var renamingGroup: ID?
+    /// The group whose card for its name, colour and icon is open.
+    var editingGroup: ID?
+    var makingGroup = false
     /// Set while the new-list card is open in the sidebar; holds the group the list will go into.
     var newListGroup: ID??
 
@@ -115,7 +117,7 @@ final class AppModel {
     }
 
     func newGroup() {
-        renamingGroup = store.createGroup(name: L("Untitled group"))
+        makingGroup = true
     }
 
     func toggleCompleted(_ ids: [ID]) {

@@ -566,10 +566,22 @@ public final class TodoStore {
     // MARK: Groups
 
     @discardableResult
-    public func createGroup(name: String) -> ID {
-        let group = ListGroup(name: name, position: nextSidebarPosition(group: nil))
+    public func createGroup(name: String, color: Sticker.Color? = nil, icon: ListGroup.Icon = .folder) -> ID {
+        let colors = Sticker.Color.allCases
+        let group = ListGroup(
+            name: name, position: nextSidebarPosition(group: nil),
+            color: color ?? colors[state.groups.count % colors.count], icon: icon
+        )
         mutate { $0.groups[group.id] = group }
         return group.id
+    }
+
+    /// Picking colours and icons one after another is one undo step.
+    public func setGroupLook(_ id: ID, color: Sticker.Color, icon: ListGroup.Icon) {
+        mutate(coalesce: "group-look-\(id)") { state in
+            state.groups[id]?.color = color
+            state.groups[id]?.icon = icon
+        }
     }
 
     public func renameGroup(_ id: ID, to name: String) {

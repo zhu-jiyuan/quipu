@@ -70,7 +70,9 @@ Deliberate departures:
   mention AI.
 - The look is this app's own: a paper journal with die-cut stickers, not the original's photo and
   gradient list backgrounds. Per-list themes are gone. Each list has a sticker (shape and colour)
-  instead, and the whole app follows one theme file (see `apps/macos/README.md`).
+  instead, and the whole app follows one theme file (see `apps/macos/README.md`). Groups, plain
+  folders in the original, get a colour and an icon too; the current list is marked with tape in its
+  own colour rather than a system highlight.
 
 ## Left out
 

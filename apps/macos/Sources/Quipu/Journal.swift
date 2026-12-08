@@ -244,9 +244,9 @@ struct IconSticker: View {
 }
 
 extension View {
-    /// A white label stuck on the page: how a selected row and cards look.
-    func labelSticker(_ isOn: Bool = true, cornerRadius: CGFloat = 12) -> some View {
-        modifier(LabelSticker(isOn: isOn, cornerRadius: cornerRadius))
+    /// A white label stuck on the page: how cards look, and with an `edge` a selected task.
+    func labelSticker(_ isOn: Bool = true, cornerRadius: CGFloat = 12, edge: Color? = nil) -> some View {
+        modifier(LabelSticker(isOn: isOn, cornerRadius: cornerRadius, edge: edge))
     }
 
     /// An empty spot with a dashed outline: where something can go.
@@ -258,6 +258,7 @@ extension View {
 private struct LabelSticker: ViewModifier {
     let isOn: Bool
     let cornerRadius: CGFloat
+    let edge: Color?
     @Environment(\.journal) private var journal
 
     func body(content: Content) -> some View {
@@ -265,7 +266,10 @@ private struct LabelSticker: ViewModifier {
             if isOn {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .circular)
                     .fill(journal.card)
-                    .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .circular).strokeBorder(journal.stickerBorder, lineWidth: 2))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: cornerRadius, style: .circular)
+                            .strokeBorder(edge ?? journal.stickerBorder, lineWidth: edge == nil ? 2 : 1.5)
+                    )
                     .shadow(color: .black.opacity(journal.stickers ? 0.16 : 0.06), radius: 3, y: 1.5)
             }
         }
@@ -467,5 +471,179 @@ struct PressableStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.86 : 1)
             .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
+    }
+}
+
+// MARK: Tape and folders
+
+/// Washi tape across the current row: the row's sticker colour with torn ends and faint stripes, stuck
+/// on at a slant and pulled on from the left. Flat themes get a plain band.
+struct WashiTape: View {
+    let color: Sticker.Color
+    @State private var pulled = false
+    @Environment(\.journal) private var journal
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let on = pulled || reduceMotion
+        Group {
+            if journal.stickers {
+                TornBand()
+                    .fill(journal.sticker(color))
+                    .overlay(Stripes().stroke(.white.opacity(0.28), lineWidth: 5).clipShape(TornBand()))
+                    .rotationEffect(.degrees(-0.7))
+            } else {
+                RoundedRectangle(cornerRadius: 8).fill(journal.sticker(color))
+            }
+        }
+        .scaleEffect(x: on ? 1 : 0.55, anchor: .leading)
+        .opacity(on ? 1 : 0)
+        .onAppear { withAnimation(.spring(response: 0.28, dampingFraction: 0.62)) { pulled = true } }
+    }
+}
+
+/// A band with zigzag ends, as tape torn off the roll.
+private struct TornBand: Shape {
+    func path(in rect: CGRect) -> Path {
+        let teeth = 6
+        let depth = min(3, rect.width * 0.015)
+        func y(_ i: Int) -> CGFloat { rect.minY + rect.height * CGFloat(i) / CGFloat(teeth) }
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        for i in 1...teeth {
+            path.addLine(to: CGPoint(x: i.isMultiple(of: 2) ? rect.maxX : rect.maxX - depth, y: y(i)))
+        }
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        for i in stride(from: teeth - 1, through: 1, by: -1) {
+            path.addLine(to: CGPoint(x: i.isMultiple(of: 2) ? rect.minX : rect.minX + depth, y: y(i)))
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct Stripes: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        var x = rect.minX - rect.height
+        while x < rect.maxX + rect.height {
+            path.move(to: CGPoint(x: x, y: rect.maxY))
+            path.addLine(to: CGPoint(x: x + rect.height * 0.7, y: rect.minY))
+            x += 11
+        }
+        return path
+    }
+}
+
+/// A folder outline in a 24-point grid: a tab at the top left, then the body.
+struct FolderShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let s = rect.width / 24
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * s, y: rect.minY + y * s) }
+        let r = 1.7 * s
+        var path = Path()
+        path.move(to: p(3, 12))
+        path.addArc(tangent1End: p(3, 5.5), tangent2End: p(9.3, 5.5), radius: r)
+        path.addLine(to: p(9.3, 5.5))
+        path.addLine(to: p(11.2, 7.5))
+        path.addArc(tangent1End: p(21, 7.5), tangent2End: p(21, 19.5), radius: r)
+        path.addArc(tangent1End: p(21, 19.5), tangent2End: p(3, 19.5), radius: r)
+        path.addArc(tangent1End: p(3, 19.5), tangent2End: p(3, 5.5), radius: r)
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// A group's folder: a sticker in its colour with its icon on it. Folded, the lists inside peek out of
+/// the top as sheets in their colours, at most three.
+struct FolderSticker: View {
+    let color: Sticker.Color
+    let icon: ListGroup.Icon
+    var sheets: [Sticker.Color] = []
+    var size: CGFloat = 24
+    var tilt: Double = -5
+    @Environment(\.journal) private var journal
+
+    private static let places: [(x: CGFloat, y: CGFloat, angle: Double)] = [(4.5, -0.5, -14), (8, -1.6, 2), (11.5, -0.4, 15)]
+
+    var body: some View {
+        let s = size / 24
+        ZStack {
+            ForEach(Array(sheets.prefix(3).enumerated()), id: \.offset) { index, sheet in
+                let place = Self.places[index]
+                RoundedRectangle(cornerRadius: 1.2 * s)
+                    .fill(journal.sticker(sheet))
+                    .overlay(RoundedRectangle(cornerRadius: 1.2 * s).strokeBorder(journal.stickerBorder, lineWidth: 1.4 * s))
+                    .frame(width: 9 * s, height: 10 * s)
+                    .position(x: (place.x + 4.5) * s, y: (place.y + 5) * s)
+                    .frame(width: size, height: size)
+                    .rotationEffect(.degrees(place.angle), anchor: UnitPoint(x: 0.5, y: 1 / 3))
+                    .transition(.offset(y: 5 * s).combined(with: .opacity))
+            }
+            if journal.stickers {
+                FolderShape()
+                    .stroke(journal.stickerBorder, style: StrokeStyle(lineWidth: max(2.5, size * 0.13), lineJoin: .round))
+                    .shadow(color: .black.opacity(0.25), radius: 1.2, y: 1)
+            }
+            FolderShape().fill(journal.sticker(color))
+            if let symbol = icon.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: size * 0.36, weight: .bold))
+                    .foregroundStyle(journal.ink(on: color))
+                    .offset(y: size * 0.11)
+            }
+        }
+        .frame(width: size, height: size)
+        .rotationEffect(.degrees(journal.stickers ? tilt : 0))
+    }
+}
+
+extension ListGroup.Icon {
+    /// The SF Symbol drawn on the folder; a plain folder has none.
+    var symbol: String? {
+        switch self {
+        case .folder: return nil
+        case .briefcase: return "briefcase"
+        case .house: return "house"
+        case .book: return "book.closed"
+        case .graduationCap: return "graduationcap"
+        case .heart: return "heart"
+        case .star: return "star"
+        case .paperPlane: return "paperplane"
+        case .dumbbell: return "dumbbell"
+        case .palette: return "paintpalette"
+        case .music: return "music.note"
+        case .cart: return "cart"
+        case .code: return "chevron.left.forwardslash.chevron.right"
+        case .leaf: return "leaf"
+        case .camera: return "camera"
+        case .gift: return "gift"
+        case .flag: return "flag"
+        case .sparkles: return "sparkles"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .folder: return L("Just a folder")
+        case .briefcase: return L("Work")
+        case .house: return L("Home")
+        case .book: return L("Books")
+        case .graduationCap: return L("Study")
+        case .heart: return L("Heart")
+        case .star: return L("Star")
+        case .paperPlane: return L("Travel")
+        case .dumbbell: return L("Sport")
+        case .palette: return L("Art")
+        case .music: return L("Music")
+        case .cart: return L("Shopping")
+        case .code: return L("Code")
+        case .leaf: return L("Plants")
+        case .camera: return L("Photos")
+        case .gift: return L("Gifts")
+        case .flag: return L("Goals")
+        case .sparkles: return L("Ideas")
+        }
     }
 }

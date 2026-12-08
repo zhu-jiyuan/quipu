@@ -253,7 +253,7 @@ private struct DetailActionLabel: View {
 
 /// A menu that opens from any view. A macOS `Menu` flattens its label to one line of text and an
 /// icon, losing the layout, so the real menu sits invisibly on top of the label and takes the click.
-private struct RowMenu<Content: View, Label: View>: View {
+struct RowMenu<Content: View, Label: View>: View {
     @ViewBuilder let content: Content
     @ViewBuilder let label: Label
 

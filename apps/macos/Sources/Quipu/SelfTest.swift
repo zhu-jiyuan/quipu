@@ -10,6 +10,8 @@ import TodoCore
 /// It posts real mouse and key events to the app's own window and finds controls through `testID`, so it
 /// exercises hit testing, focus and menus without needing any system permission. Screenshots go to
 /// OUTDIR, one line per check goes to stdout, and the exit code is the number of failed checks.
+/// `--only recap,lists` runs just those scenarios. Each starts from the seeded data on My Day, so one
+/// run alone checks the same as it does in the full run.
 @MainActor
 final class SelfTest {
     private let model: AppModel
@@ -40,35 +42,75 @@ final class SelfTest {
 
     // MARK: Scenario
 
+    private var scenarios: KeyValuePairs<String, () async -> Void> {
+        [
+            "adding": addingTasks,
+            "completing": completingAndStarring,
+            "detail": detailPane,
+            "navigation": navigation,
+            "undo": undoAndRedo,
+            "deleting": deletingWithUndo,
+            "drafting": draftingWithAI,
+            "recap": recap,
+            "lists": lists,
+            "search": search,
+            "suggestions": suggestions,
+            "keyboard": keyboard,
+            "quick-add": quickAddPanel,
+            "sidebar-search": sidebarClearsSearch,
+            "persistence": persistence,
+            "appearance": appearance,
+        ]
+    }
+
     private func run() async {
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         await pause(1.5)
-        window.setContentSize(NSSize(width: 1180, height: 760))
         store.settings.confirmBeforeDeleting = false
         store.settings.playCompletionSound = false
+        let seeded = store.state
+        let settings = store.settings
+        window.setContentSize(NSSize(width: 1180, height: 760))
         await pause()
         // List clicks and menu state depend on this, so a failure here explains the failures after it.
         let frontmost = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
         check("app is active with a key window (frontmost: \(frontmost))", NSApp.isActive && window.isKeyWindow)
-
         check("starts on My Day", text("pane-title") == L("My Day"))
         shortcutsAreUnique()
-        await addingTasks()
-        await completingAndStarring()
-        await detailPane()
-        await navigation()
-        await undoAndRedo()
-        await deletingWithUndo()
-        await draftingWithAI()
-        await recap()
-        await lists()
-        await search()
-        await suggestions()
-        await keyboard()
-        await quickAddPanel()
-        await sidebarClearsSearch()
-        await persistence()
-        await appearance()
+
+        let arguments = CommandLine.arguments
+        let only = arguments.firstIndex(of: "--only").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+            .map { Set($0.split(separator: ",").map(String.init)) }
+        for name in (only ?? []).subtracting(scenarios.map(\.key)).sorted() {
+            check("\(name) is a scenario: \(scenarios.map(\.key).joined(separator: ", "))", false)
+        }
+        for (name, scenario) in scenarios where only?.contains(name) ?? true {
+            print("SCENARIO \(name)")
+            await reset(to: seeded, settings)
+            await scenario()
+        }
+    }
+
+    private func reset(to state: TodoState, _ settings: AppSettings) async {
+        if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        quickAdd.close()
+        model.showRecap = false
+        model.showSuggestions = false
+        model.showSidebar = true
+        model.search = ""
+        model.renamingList = nil
+        model.editingGroup = nil
+        model.makingGroup = false
+        model.newListGroup = nil
+        model.selection = .myDay
+        model.selectedTasks = []
+        store.mutate(recordUndo: false) { $0 = state }
+        store.settings = settings
+        model.dismissToast()
+        window.setContentSize(NSSize(width: 1180, height: 760))
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(nil)
+        await pause(0.4)
     }
 
     private func addingTasks() async {
@@ -390,6 +432,8 @@ final class SelfTest {
     }
 
     private func completingAndStarring() async {
+        store.addTask(title: "Buy milk", to: .myDay)
+        await pause(0.6)
         await click("complete-Buy milk")
         check("a ticked task waits a moment before it moves", task(titled: "Buy milk")?.isCompleted == false)
         await pause(0.6)
@@ -406,6 +450,8 @@ final class SelfTest {
     }
 
     private func detailPane() async {
+        store.addTask(title: "Buy milk", to: .myDay)
+        await pause(0.6)
         await click("task-title-Buy milk")
         check("clicking a row opens the detail pane", exists("detail-pane"))
         guard let id = task(titled: "Buy milk")?.id else { return }
@@ -468,6 +514,9 @@ final class SelfTest {
     }
 
     private func undoAndRedo() async {
+        await click("add-task-field")
+        await type("Undo me")
+        await pressReturn()
         let count = store.state.tasks.count
         // Focus sits in an emptied text field, whose own undo must not swallow document undo for ever.
         window.makeFirstResponder(nil)
@@ -507,17 +556,56 @@ final class SelfTest {
         check("completed section expands", exists("task-title-Read a novel"))
         await snapshot("06-list")
 
-        // Back to a clean list for the rest of the run.
-        await click("complete-Read a novel")
-
         await click("new-group")
-        check("New group opens rename", exists("rename-field"))
-        await type("Hobbies")
-        await pressReturn()
-        check("group takes the typed name", store.state.groups.values.contains { $0.name == "Hobbies" })
+        await pause(0.4)
+        guard let card = popover else { return check("New group opens its card", false) }
+        await type("Hobbies", in: card)
+        await click("group-icon-leaf", in: card)
+        await click("group-colour-sage", in: card)
+        await snapshot("06c-new-group", of: card)
+        await click("group-primary", in: card)
+        await pause(0.4)
+        let made = store.state.groups.values.first { $0.name == "Hobbies" }
+        check("the new group's card makes it as picked", made?.icon == .leaf && made?.color == .sage)
+        check("and closes", popover == nil)
+        check("an empty group shows a spot to drag lists to", exists("group-empty-Hobbies"))
+        await snapshot("06f-empty-group")
+        guard let group = made?.id, let reading = list?.id else { return }
+        store.moveList(reading, toGroup: group)
+        store.createList(title: "Poems", group: group, sticker: Sticker(.cloud, .blue))
+        store.addTask(title: "Read poems", to: .list(reading))
+        await pause(0.4)
+
+        await click("group-Hobbies")
+        await pause(0.5)
+        check("a click anywhere on a group's row folds it", store.state.groups[group]?.isExpanded == false)
+        check("a folded group counts what is left in its lists", text("group-left-Hobbies") == "1")
+        await snapshot("06e-folded-group")
+        await click("group-Hobbies")
+        await pause(0.5)
+        check("and another unfolds it", store.state.groups[group]?.isExpanded == true)
+
+        // What the pencil under the pointer and the context menu do.
+        model.editingGroup = group
+        await pause(0.4)
+        guard let editor = popover else { return check("the group's card opens", false) }
+        await click("group-icon-book", in: editor)
+        await click("group-colour-pink", in: editor)
+        check("a pick shows at once", store.state.groups[group].map { $0.icon == .book && $0.color == .pink } == true)
+        await snapshot("06d-group-card")
+        await click("group-secondary", in: editor)
+        await pause(0.4)
+        check("Revert puts the group back as it was", store.state.groups[group].map { $0.icon == .leaf && $0.color == .sage } == true)
+        check("and closes the card", popover == nil)
+    }
+
+    /// A popover open over the window, such as a group's card.
+    private var popover: NSWindow? {
+        NSApp.windows.first { $0.isVisible && String(describing: Swift.type(of: $0)).contains("Popover") }
     }
 
     private func search() async {
+        store.addTask(title: "Read a novel", to: .all)
         await menuKey("f")
         await type("novel")
         check("search finds across lists", exists("task-title-Read a novel"))
@@ -544,6 +632,11 @@ final class SelfTest {
     }
 
     private func keyboard() async {
+        if let milk = store.addTask(title: "Buy oat milk", to: .myDay) {
+            store.setDueDay(store.today, tasks: [milk])
+            store.setRecurrence(.weekly, task: milk)
+        }
+        await pause(0.6)
         await click("task-title-Buy oat milk")
         guard let id = task(titled: "Buy oat milk")?.id else {
             check("task to drive by keyboard exists", false)
@@ -655,11 +748,13 @@ final class SelfTest {
             check("element exists: \(identifier)", false)
             return
         }
-        // SwiftUI's global space has its origin at the top left; AppKit's window space at the bottom left.
-        let height = window.contentView?.bounds.height ?? 0
-        let point = NSPoint(x: frame.midX, y: height - frame.midY)
+        // SwiftUI's global space is the whole window's with its origin at the top left; AppKit's starts at
+        // the bottom left. A popover's content sits inset in its window, so go by the window, not the content.
+        let point = NSPoint(x: frame.midX, y: window.frame.height - frame.midY)
         let hit = window.contentView?.superview?.hitTest(point).map { String(describing: Swift.type(of: $0)) } ?? "nil"
-        print("click \(identifier) at \(point) hit \(hit)")
+        // A click on a window that is not key only brings it forward, so say when another app took the focus.
+        let away = NSApp.isActive ? "" : " (not key: \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?") is in front)"
+        print("click \(identifier) at \(point) hit \(hit)\(away)")
         window.makeKeyAndOrderFront(nil)
         // NSTableView handles mouse-down in a tracking loop that pulls the mouse-up from the event
         // queue, so the up has to be queued before the down is delivered.
@@ -683,9 +778,9 @@ final class SelfTest {
     }
 
     /// Goes through the focused text view's input path, which is where real keystrokes end up.
-    private func type(_ text: String) async {
+    private func type(_ text: String, in target: NSWindow? = nil) async {
         guard !text.isEmpty else { return }
-        if let editor = window.firstResponder as? NSTextView {
+        if let editor = (target ?? window).firstResponder as? NSTextView {
             editor.insertText(text, replacementRange: editor.selectedRange())
         } else {
             check("a text field has focus to type \"\(text)\"", false)

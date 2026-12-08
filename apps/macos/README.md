@@ -9,7 +9,7 @@ Requires macOS 14+ and Xcode. Run the tasks below from anywhere in the repositor
 | `mise run macos:demo` | Builds and opens it with sample data in `build/demo-data` |
 | `mise run macos:dev` | Runs a debug build in the terminal with the same sample data |
 | `mise run macos:build` | Builds `build/Quipu.app` |
-| `mise run macos:self-test` | Runs the end-to-end test; screenshots go to `build/self-test` |
+| `mise run macos:self-test [SCENARIO...]` | Runs the end-to-end test, or only the named scenarios; screenshots go to `build/self-test` |
 | `mise run macos:clean` | Removes the build cache and test output, keeping the built app |
 
 Data lives in `~/Library/Application Support/Quipu`.
@@ -50,6 +50,15 @@ the figures take their place.
 Save picture puts a 1080 × 1440 picture in Downloads; Copy picture and Share… hand it on. Print
 receipt… prints the whole receipt with the full list, on as many pages as it takes. Steps keep no
 time of their own, so they count with their task.
+
+## Lists and groups
+
+Every list has a sticker, a shape in one of the five sticker colours (right-click it to change them).
+A group is a folder sticker in a colour with an icon on it: click the folder, or right-click the group,
+to change its name, colour and icon on a card; picks show at once and Revert takes them back. The lists
+in a group hang from a rail in its colour; folded, their colours peek out of the folder as sheets and
+the number is what is left to do in them. The current list wears a strip of tape in its own colour,
+and the row under the pointer is shaded in pencil.
 
 ## Themes
 
