@@ -48,9 +48,19 @@ Judgement calls, where the metadata names a feature but not its exact rule:
 - Date words beyond the original's: "12/25" is month/day; "25号" and "the 25th" are the next such day;
   "周末"/"weekend" is the coming Saturday (today at a weekend); "月底"/"end of month" is the last day;
   "下个月"/"next month" is the 1st. A before-word ("前", "之前") goes with the date it follows.
+  An evening word alone ("tonight", "今晚", "明晚") is 20:00; a clock time that cannot be ("3:75pm")
+  is left in the title and the rest is still read.
+- Several tasks arriving at once (drafts added, a selection added to My Day, moved or dropped on a
+  list) keep the order they had, whether new tasks go on top or at the bottom.
 - Ticking a task from its row waits 0.6 s before it moves to Completed; a second click in that time
   takes the tick back. Deleting shows a toast with Undo for 5 s, which goes as soon as anything else
   changes, since its Undo would then undo the wrong thing.
+- A new list or group is named in a row where it will appear. Return makes it, and a list then opens
+  ready for its first task; Escape drops it; a click elsewhere makes it with what was typed. A list
+  dragged near a row's top or bottom edge lands where the line shows; onto a group's row it goes in at
+  the end, and a folded group opens after 0.6 s under it.
+- All keeps its lists' groups in sidebar order. A sort chosen in All orders the tasks inside each group;
+  with none chosen, each group keeps its own list's order.
 
 Deliberate departures:
 
@@ -61,6 +71,18 @@ Deliberate departures:
   that sends anything off the Mac, so it stays off until a key is entered, and runs only when asked:
   ⌘↩, a suggestion or a typed change, each sending the text and the drafts as they are. Settings
   also asks OpenAI which models the key can use, sending only the key.
+- Making lists and groups: a blank sticker (the next list's sticker, dashed) after the lists makes a
+  list, and its shape and colour can be picked while naming it; new lists take shapes and colours in
+  turn. A list dropped onto the middle of another makes a group of the two (onto a list in a group, it
+  joins that group); the inbox never goes into a group. New groups go first among the groups. An empty
+  group stays and shows only its blank sticker.
+- Memories (回忆), which the original does not have, is where finished things are kept: receipts kept
+  from a recap, and lists put away. A list put away keeps its group and place but leaves the sidebar,
+  My Day, the smart lists, the suggestions, the badge and the reminders; search still finds it (in its
+  own group), recaps still count it, and in Memories it is read-only until put back. A kept receipt is
+  the receipt as printed, so it does not change with its tasks. A recap keeps nothing unless kept.
+- Themes change only the look, never what a click or drag does: `sidebar = grid` lays the same lists
+  out as stickers in a grid, `checkbox = sticker` ticks tasks with their list's sticker.
 - Recap, which the original does not have: the tasks completed in a period, printed as a receipt in
   the current theme, made to be shared. It counts a task on the day it was completed; a repeating
   task leaves one done copy per time, so each counts. Steps have no completion time and count with

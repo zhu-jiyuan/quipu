@@ -14,7 +14,7 @@ struct TaskRow: View {
     var body: some View {
         let done = model.looksCompleted(task)
         HStack(spacing: 8) {
-            CompletionSticker(isCompleted: done, seed: task.id) {
+            CompletionSticker(isCompleted: done, seed: task.id, sticker: store.state.lists[task.listID]?.sticker) {
                 model.tickOff(task.id)
             }
             .testID("complete-\(task.title)")
@@ -29,7 +29,6 @@ struct TaskRow: View {
                 subtitle
             }
             Spacer(minLength: 6)
-            // Only an important task shows its star at rest; the empty one appears under the pointer.
             StarButton(isOn: task.isImportant, showsEmpty: hovering || isSelected) {
                 store.toggleImportant([task.id])
             }
@@ -49,15 +48,9 @@ struct TaskRow: View {
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
 
-    /// One line of facts about the task, in the order: where, then when, then what's attached.
     @ViewBuilder private var subtitle: some View {
-        let today = model.currentDay
-        let steps = store.state.steps(of: task.id)
-        let hasAttachments = !store.state.attachments(of: task.id).isEmpty
-        let list = store.state.lists[task.listID]
-        let items = subtitleItems(today: today, steps: steps, hasAttachments: hasAttachments, list: list)
+        let items = subtitleItems
         if !items.isEmpty {
-            // When the row is narrow, whole items drop off the end rather than each shrinking to "…".
             ViewThatFits(in: .horizontal) {
                 ForEach((1...items.count).reversed(), id: \.self) { count in
                     facts(items.prefix(count)).fixedSize()
@@ -79,12 +72,14 @@ struct TaskRow: View {
         }
     }
 
-    private func subtitleItems(today: Day, steps: [TaskStep], hasAttachments: Bool, list: TaskList?) -> [AnyView] {
+    private var subtitleItems: [AnyView] {
+        let today = model.currentDay
+        let steps = store.state.steps(of: task.id)
         var items: [AnyView] = []
-        if showListName, let list {
+        if showListName, let list = store.state.lists[task.listID] {
             items.append(AnyView(HStack(spacing: 4) {
                 StickerShape(kind: list.sticker.shape).fill(journal.sticker(list.sticker.color)).frame(width: 9, height: 9)
-                Text(model.displayTitle(list))
+                Text(list.displayTitle)
             }))
         }
         if model.selection != .myDay, model.queries.isInMyDay(task) {
@@ -108,7 +103,7 @@ struct TaskRow: View {
         if !task.note.isEmpty {
             items.append(AnyView(Image(systemName: "note.text")))
         }
-        if hasAttachments {
+        if !store.state.attachments(of: task.id).isEmpty {
             items.append(AnyView(Image(systemName: "paperclip")))
         }
         for category in task.categories {
@@ -120,4 +115,3 @@ struct TaskRow: View {
         return items
     }
 }
-

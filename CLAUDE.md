@@ -25,7 +25,7 @@ outside mise may fail for that reason.
 | `mise run macos:build` | Release build to `apps/macos/build/Quipu.app` (`scripts/build-app.sh`) |
 | `mise run macos:run` / `macos:demo` | Build and open; `demo` uses seeded data in `build/demo-data` |
 | `mise run macos:dev` | Debug build in the foreground on `build/demo-data`; `OPENAI_API_KEY` comes from the ignored `mise.local.toml` |
-| `mise run macos:self-test [SCENARIO...] [app args]` | End-to-end test in a debug build, all scenarios or the named ones (`recap lists`); screenshots in `build/self-test`, exit code = failure count. It takes the keyboard focus while it runs |
+| `mise run macos:self-test [SCENARIO...] [app args]` | End-to-end test in a debug build, all scenarios or the named ones (`recap list-drag`); screenshots in `build/self-test`, exit code = failure count. Its windows are not seen and it takes no focus |
 | `mise run clean` | Remove build caches and test output |
 
 Tests use Swift Testing (`@Suite`, `@Test`), not XCTest. There is no linter configured.
@@ -54,22 +54,35 @@ value (not a `Date`); My Day membership is `task.committedDay == today`, so My D
 
 So undo/redo and persistence come for free; never write to the database or `state` any other way.
 Store methods also encode container semantics (e.g. `addTask` in Important stars, in Planned dues today,
-smart lists file into the inbox).
+smart lists file into the inbox) and what a drop means (`put(_:into:)`, `moveList`, `stackList`), so the
+app only says what was dropped where.
 
 **Reads.** `Queries` (built from state + settings + today) computes smart lists, sorting, Planned date
 buckets, My Day suggestions, grouped search and the recap of a period (`Recap.swift`). Keep derived
 views here, not in the UI.
 
+**Memories (回忆).** A list put away has `archivedAt` set. `TodoState.lists(inGroup:)` leaves it out
+of the sidebar and `Queries.isActive` out of every smart list, suggestion, badge and reminder; search
+puts its hits in `.hitMemories`. A kept receipt is a `KeptRecap` whose `content` is the app's
+`RecapContent` as JSON, so it stays as printed. `MemoriesSheet` (MemoriesView.swift) shows both and
+owns the sheet's frame and toast; `RecapMaker` (RecapView.swift), shown inside it, makes a receipt.
+
 **Persistence.** `Database` is a thin sqlite3 wrapper. Schema changes are appended to the `migrations`
-array; `PRAGMA user_version` tracks what has been applied. `AppSettings` (in Queries.swift) is not in
-SQLite: the app saves it as `settings.json` in the data directory.
+array; `PRAGMA user_version` tracks what has been applied. `AppSettings` (AppSettings.swift) is not in
+SQLite: the store reads it from the `settingsFile` it is given (`settings.json` in the data directory)
+and writes it back whenever `store.settings` changes. A key the file lacks keeps its default.
 
 **Testability.** `TodoStore` takes injectable `now` and `calendar`, and `database` is optional (in-memory
 store). Tests pin a fixed date and UTC calendar.
 
 **macOS app.** `AppModel` holds view state (selection, selected tasks, search, focus counters) on top of
-the store and bumps `currentDay` on day change/wake so date-derived UI refreshes. `SystemServices` holds
-notifications, the global ⌃⌥Space quick add and the Dock badge. Keyboard shortcuts are listed in
+the store and bumps `currentDay` on day change/wake so date-derived UI refreshes. What is not view state
+has a type of its own that the model only holds: `OpenAIDrafter` (the AI requests), `AttachmentFiles`
+(the copies of attached files). `QuipuApp` (App.swift) puts the app together; its `Services` hold the
+reminders (Reminders.swift), the global ⌃⌥Space quick add (QuickAdd.swift) and the Dock badge, and
+`ContentView` calls `services.sync()` when the document, the badge setting or the day changes. The menu
+bar's commands are in AppCommands.swift. Whatever brings a window forward goes through the `Stage`
+chosen in `QuipuApp` (Stage.swift), never `NSApp.activate` directly. Keyboard shortcuts are listed in
 `apps/macos/README.md`.
 
 **Adding tasks.** `DateParser` turns the add field's text into a `TaskDraft` and records where each
@@ -77,38 +90,72 @@ detail came from (`spans`), so the field can tint those words and a chip's ✕ c
 (`ignoring:`). AI drafting is the only feature that leaves the Mac: `DraftingPrompt` (core, tested)
 holds the instructions, the JSON Schema, the reading of the answer and `answer(_:)`, which writes
 drafts back as the model's own answer so a change can be asked for as a follow-up turn.
-`OpenAIDrafter` (app) sends it, only when asked and only with a key (settings, else `OPENAI_API_KEY`),
-and lists the models Settings offers. Models that do not reason refuse `reasoning.effort`;
-`AppModel.draftTasks` then asks again without it. `RecapPrompt` (core) does the same for a recap's
-words, sending every task of the period in full; `AppModel.writeRecap` keeps answers per input. In `DraftCard.swift`, `Drafting` keeps each AI
-answer as a version (undo, the source text for the stale warning) and `DraftItem.marked` tints what a
-change touched. `store.addTasks` adds any number of drafts as one undo step.
+`OpenAIDrafter` (app, `model.drafter`) sends it, only when asked and only with a key (settings, else
+`OPENAI_API_KEY`), and lists the models Settings offers. Models that do not reason refuse
+`reasoning.effort`; the drafter then asks again without it. `RecapPrompt` (core) does the same for a
+recap's words, sending every task of the period in full; `drafter.writeRecap` keeps answers per input.
+In `DraftCard.swift`, `Drafting` keeps each AI answer as a version (undo, the source text for the stale
+warning) and `DraftItem.marked` tints what a change touched. `store.addTasks` adds any number of drafts
+as one undo step.
 
 **Look.** Theme files (Ghostty syntax) are parsed in `ThemeFile.swift` (core, tested). In the app,
 `ThemeStore` loads `config` and `themes/` from the data directory, polls them every second, and
 publishes a `Journal` value. Views read it as `@Environment(\.journal)`. Use its colours and fonts and
 the sticker views in `Journal.swift`, not system colours. Draw on a sticker with `journal.ink(on:)`.
+A theme only changes the look: `sidebar = grid` (the Sticker Grid built-in) swaps the sidebar's rows for
+tiles and `checkbox = sticker` the task circles for list stickers, with the same actions and drops.
 
 **Localization.** `L("English text")` in `L10n.swift`: English is the key, a Swift dictionary holds
 Simplified Chinese, chosen from the system language. New UI strings need a `chinese` entry.
 `DateParser` handles both English and Chinese phrases ("by Friday 3pm", "周五下午3点").
 
-**Self-test.** `SelfTest.swift` (`#if DEBUG`) drives the real window by posting mouse/key events and
-finds controls via `.testID("...")` modifiers. When adding UI the scenario depends on, add a `testID`.
-Scenarios are named in `scenarios`; each starts from the seeded data on My Day and creates what it needs.
-Clicks need Quipu to keep the focus: a click logged with "not key" means another app came to the front,
-not that the app broke; rerun that scenario.
+**Sidebar.** Plain views in a ScrollView, not a List: on macOS a List is a table that keeps clicks,
+drops onto rows, text editing in rows and their menus for itself. SidebarView.swift holds the rows
+layout and what both layouts share, SidebarGrid.swift the grid layout, SidebarCards.swift the cards
+for a name and look, SmartList.swift the smart lists' names, icons and colours. A place to go to is a
+`SidebarSpot` (its title, count, whether it is current or a drop target, what a drop on it does), built
+once in `SidebarView` and only drawn by a row or a tile. Drops go through `SidebarDropDelegate`
+(SidebarDrops.swift). What is dragged is a `Dragged` (tasks or a list, with its text form), noted by
+`model.beginDrag` as a drag starts (a list row's `onDrag`, a task row's `itemProvider`), since a row has
+to answer before the dragged text can be read; `model.drop(_:on:)` hands it to the store. A row answers
+by `RowZone`: its edges (a tile's left and right) insert before or after it, its middle stacks a list
+onto it to make a group. In the task list, still a List, a drag modifier placed after
+`listRowBackground` hides the background.
+
+**Self-test.** `#if DEBUG`, in three parts: `SelfTest` picks the scenarios, runs each from the seeded
+data on My Day and counts the checks; `Driver` (SelfTestDriver.swift) works the windows with real mouse
+and key events and finds controls by their `.testID("...")` (TestID.swift); the scenarios are in
+SelfTestScenarios.swift, one feature each. A new scenario is a method there and a line in
+`SelfTest.scenarios`; UI it depends on needs a `testID`. The run uses `Stage.behind`: no Dock icon, no
+focus taken, and every window clear and letting the pointer through, since a window of an app that is
+not active still comes up right behind the frontmost one, over the others. The driver makes the app's
+windows act as key, since a window that is not key ignores clicks, selection and typing. Drags and
+context menus are asked of the views directly, so nothing moves the pointer or pops up. A `Menu` button
+is never clicked in a scenario: its menu would show on screen, and its tracking cannot be ended from
+inside while the app is not active.
+
+## Code
+
+- The code is the comment. A comment is written only for an implementation that is not the normal one
+  (a workaround for the system, a framework, SQLite or a model), to say why. No doc comments that
+  describe, no `// MARK:`, no section labels.
+- Concise, high cohesion, low coupling. A rule lives once, in the type it belongs to (what a drop
+  means is the store's, how a date reads is `DateText`'s); a view asks for it and draws. A type takes
+  what it uses (`RecapContent` a store and a day, `Drafting` a drafter), not the whole `AppModel`.
+  Nothing is kept for a caller that does not exist: no unused parameter, default, test ID or wrapper
+  with one caller.
+- SOLID. In particular, code that runs in production never checks for a test or any other mode: the
+  difference is injected where the app is put together (as `Stage` is), and a type or file has one job.
 
 ## Choosing tests
 
-The self-test takes the keyboard focus from whatever the user is doing (a full run takes about 2 minutes),
-so pick tests by what a change touches instead of running everything:
+A run tests what the current change touches, and nothing else:
 
-- Core logic: `mise run core:test` (no UI).
-- A UI change: only the scenarios that cover it (`mise run macos:self-test recap`, about 15 s), or just
-  a screenshot when only the look changed.
-- The full self-test only when a change cuts across many scenarios (the self-test itself, shared
-  views, the store), and say why before running it.
+- Core logic: `mise run core:test`.
+- A UI change: the scenarios for the behaviour that changed (`mise run macos:self-test list-drag`), not
+  the ones for whatever sits near it in the same file or view. If a scenario also checks other things,
+  split it.
+- A change that reaches across the app (the driver, shared views, the store): the full run.
 
 ## Adding a platform
 

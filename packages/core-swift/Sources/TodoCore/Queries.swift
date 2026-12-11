@@ -1,6 +1,5 @@
 import Foundation
 
-/// Anything the task pane can show. The four smart lists and user lists go through the same queries.
 public enum Container: Hashable, Codable, Sendable {
     case myDay, important, planned, all, completed
     case list(ID)
@@ -15,65 +14,8 @@ public enum Container: Hashable, Codable, Sendable {
         case .list: return nil
         }
     }
-}
 
-public enum PlannedFilter: String, Codable, CaseIterable, Sendable {
-    case all, overdue, today, tomorrow, thisWeek, later
-}
-
-public enum BadgeMode: String, Codable, CaseIterable, Sendable {
-    case never, dueAndOverdue, myDay
-}
-
-public struct AppSettings: Codable, Equatable, Sendable {
-    public var addNewTasksOnTop = true
-    public var moveStarredToTop = true
-    public var playCompletionSound = true
-    public var confirmBeforeDeleting = true
-    public var recognizeDates = true
-    public var removeDateText = true
-    public var openDetailOnCreate = false
-    public var autoPopulateMyDay = false
-    public var hideEmptySmartLists = false
-    public var showMenuBarIcon = false
-    public var badge = BadgeMode.myDay
-    public var hiddenSmartLists: Set<String> = ["completed"]
-    public var smartSort: [String: SortOrder] = [:]
-    public var smartShowCompleted: [String: Bool] = [:]
-    public var plannedFilter = PlannedFilter.all
-    /// Empty leaves AI drafting off. Kept with the settings, out of the database and the undo history.
-    public var openAIKey = ""
-    /// Empty uses the app's default model.
-    public var openAIModel = ""
-
-    public init() {}
-
-    /// Keys missing from an older settings file keep their defaults, so adding a setting never
-    /// discards the user's file.
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        func read<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
-            ((try? c.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
-        }
-        let d = AppSettings()
-        addNewTasksOnTop = read(.addNewTasksOnTop, d.addNewTasksOnTop)
-        moveStarredToTop = read(.moveStarredToTop, d.moveStarredToTop)
-        playCompletionSound = read(.playCompletionSound, d.playCompletionSound)
-        confirmBeforeDeleting = read(.confirmBeforeDeleting, d.confirmBeforeDeleting)
-        recognizeDates = read(.recognizeDates, d.recognizeDates)
-        removeDateText = read(.removeDateText, d.removeDateText)
-        openDetailOnCreate = read(.openDetailOnCreate, d.openDetailOnCreate)
-        autoPopulateMyDay = read(.autoPopulateMyDay, d.autoPopulateMyDay)
-        hideEmptySmartLists = read(.hideEmptySmartLists, d.hideEmptySmartLists)
-        showMenuBarIcon = read(.showMenuBarIcon, d.showMenuBarIcon)
-        badge = read(.badge, d.badge)
-        hiddenSmartLists = read(.hiddenSmartLists, d.hiddenSmartLists)
-        smartSort = read(.smartSort, d.smartSort)
-        smartShowCompleted = read(.smartShowCompleted, d.smartShowCompleted)
-        plannedFilter = read(.plannedFilter, d.plannedFilter)
-        openAIKey = read(.openAIKey, d.openAIKey)
-        openAIModel = read(.openAIModel, d.openAIModel)
-    }
+    var placement: WritableKeyPath<TodoTask, Double> { self == .myDay ? \.committedOrder : \.position }
 }
 
 public enum SectionKind: Hashable, Sendable {
@@ -82,6 +24,7 @@ public enum SectionKind: Hashable, Sendable {
     case list(ID)
     case earlier, today, tomorrow, thisWeek, later
     case hitTasks, hitSteps, hitNotes, hitCategories
+    case hitMemories
     case yesterday, upcoming, older, recentlyAdded
 }
 
@@ -109,9 +52,6 @@ public struct Queries {
         self.calendar = calendar
     }
 
-    // MARK: Membership
-
-    /// The day a task is planned for: its due date, or failing that its reminder.
     public func plannedDay(_ task: TodoTask) -> Day? {
         task.dueDay ?? task.reminderAt.map { Day($0, calendar: calendar) }
     }
@@ -122,14 +62,20 @@ public struct Queries {
         return plannedDay(task) == today
     }
 
+    public func isActive(_ task: TodoTask) -> Bool {
+        state.lists[task.listID]?.isArchived != true
+    }
+
     private func includes(_ task: TodoTask, _ container: Container) -> Bool {
+        if case .list(let id) = container { return task.listID == id }
+        guard isActive(task) else { return false }
         switch container {
         case .myDay: return isInMyDay(task)
         case .important: return task.isImportant && !task.isCompleted
         case .planned: return plannedDay(task) != nil && !task.isCompleted
         case .all: return !task.isCompleted
         case .completed: return task.isCompleted
-        case .list(let id): return task.listID == id
+        case .list: return false
         }
     }
 
@@ -140,12 +86,9 @@ public struct Queries {
         }
     }
 
-    // MARK: Sorting
-
     public func sort(of container: Container) -> SortOrder {
         switch container {
         case .list(let id): return state.lists[id]?.sort ?? SortOrder()
-        case .planned: return settings.smartSort["planned"] ?? SortOrder(type: .dueDate, ascending: true)
         default: return settings.smartSort[container.smartKey ?? ""] ?? SortOrder()
         }
     }
@@ -154,8 +97,6 @@ public struct Queries {
         container != .planned && container != .completed
     }
 
-    /// Only a manual sort leaves the user's own order in place. Sections that are built from a
-    /// grouping (All, Planned, Completed) have no single order to drag within.
     public func allowsReordering(_ container: Container) -> Bool {
         switch container {
         case .myDay, .important, .list: return sort(of: container).type == .manual
@@ -170,21 +111,15 @@ public struct Queries {
         }
     }
 
-    private func manualKey(_ task: TodoTask, _ container: Container) -> Double {
-        container == .myDay ? task.committedOrder : task.position
-    }
-
-    /// Stable, total order: every branch ends in the user's order and then the id, so rows never
-    /// jump between renders. A missing due date sorts last in both directions.
     func sorted(_ tasks: [TodoTask], in container: Container) -> [TodoTask] {
         let order = sort(of: container)
+        let placed = container.placement
         return tasks.sorted { a, b in
             if order.type == .manual, settings.moveStarredToTop, a.isImportant != b.isImportant {
                 return a.isImportant
             }
             if let decided = compare(a, b, by: order) { return decided }
-            let (ka, kb) = (manualKey(a, container), manualKey(b, container))
-            return ka != kb ? ka < kb : a.id < b.id
+            return (a[keyPath: placed], a.id) < (b[keyPath: placed], b.id)
         }
     }
 
@@ -212,8 +147,6 @@ public struct Queries {
             return a.createdAt == b.createdAt ? nil : directed(a.createdAt < b.createdAt)
         }
     }
-
-    // MARK: Sections
 
     public func sections(for container: Container) -> [TaskSection] {
         let members = state.tasks.values.filter { includes($0, container) }
@@ -243,16 +176,18 @@ public struct Queries {
     private func listSections(_ tasks: [TodoTask], in container: Container) -> [TaskSection] {
         let byList = Dictionary(grouping: tasks, by: \.listID)
         let ordered = sidebarOrderedLists().filter { byList[$0.id] != nil }
+        let sortChosen = sort(of: container).type != .manual
         return ordered.map { list in
             let members = byList[list.id]!
             return TaskSection(
                 kind: .list(list.id),
-                tasks: container == .completed ? members.sorted(by: Self.recentlyCompletedFirst) : sorted(members, in: .list(list.id))
+                tasks: container == .completed
+                    ? members.sorted(by: Self.recentlyCompletedFirst)
+                    : sorted(members, in: sortChosen ? container : .list(list.id))
             )
         }
     }
 
-    /// Inbox first, then lists in the order the sidebar shows them.
     public func sidebarOrderedLists() -> [TaskList] {
         var result = state.inbox.map { [$0] } ?? []
         result += state.lists(inGroup: nil)
@@ -264,12 +199,7 @@ public struct Queries {
         if day < today { return .earlier }
         if day == today { return .today }
         if day == today.adding(days: 1, calendar: calendar) { return .tomorrow }
-        return isInCurrentWeek(day) ? .thisWeek : .later
-    }
-
-    private func isInCurrentWeek(_ day: Day) -> Bool {
-        let offset = (today.weekday(calendar: calendar) - calendar.firstWeekday + 7) % 7
-        return day <= today.adding(days: 6 - offset, calendar: calendar)
+        return day <= today.startOfWeek(calendar: calendar).adding(days: 6, calendar: calendar) ? .thisWeek : .later
     }
 
     private func plannedSections(_ tasks: [TodoTask]) -> [TaskSection] {
@@ -294,13 +224,9 @@ public struct Queries {
         }
     }
 
-    // MARK: My Day suggestions
-
-    /// Each task lands in the first bucket that wants it. Tasks already in My Day, completed, or removed
-    /// from My Day today are excluded.
-    public func suggestions(limitPerBucket: Int = 8) -> [TaskSection] {
+    public func suggestions() -> [TaskSection] {
         var candidates = state.tasks.values.filter {
-            !$0.isCompleted && !isInMyDay($0) && $0.postponedDay != today
+            !$0.isCompleted && isActive($0) && !isInMyDay($0) && $0.postponedDay != today
         }
         let tomorrow = today.adding(days: 1, calendar: calendar)
         let nextWeek = today.adding(days: 7, calendar: calendar)
@@ -310,7 +236,7 @@ public struct Queries {
             let matched = candidates.filter(test).sorted(by: order)
             guard !matched.isEmpty else { return nil }
             candidates.removeAll(where: test)
-            return TaskSection(kind: kind, tasks: Array(matched.prefix(limitPerBucket)))
+            return TaskSection(kind: kind, tasks: Array(matched.prefix(8)))
         }
         func byPlannedDay(_ a: TodoTask, _ b: TodoTask) -> Bool {
             let (x, y) = (plannedDay(a), plannedDay(b))
@@ -340,11 +266,8 @@ public struct Queries {
         return sections.compactMap { $0 }
     }
 
-    // MARK: Search
-
-    /// Matches ignoring case and diacritics, and shows a task under the first field that matched.
     public func search(_ rawQuery: String) -> [TaskSection] {
-        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = rawQuery.trimmed
         guard !query.isEmpty else { return [] }
         func matches(_ text: String) -> Bool {
             text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
@@ -352,7 +275,7 @@ public struct Queries {
         var buckets: [SectionKind: [TodoTask]] = [:]
         let stepsByTask = Dictionary(grouping: state.steps.values, by: \.taskID)
         for task in state.tasks.values {
-            let kind: SectionKind
+            var kind: SectionKind
             if matches(task.title) {
                 kind = .hitTasks
             } else if stepsByTask[task.id]?.contains(where: { matches($0.title) }) == true {
@@ -364,9 +287,10 @@ public struct Queries {
             } else {
                 continue
             }
+            if !isActive(task) { kind = .hitMemories }
             buckets[kind, default: []].append(task)
         }
-        return [SectionKind.hitTasks, .hitSteps, .hitNotes, .hitCategories].compactMap { kind in
+        return [SectionKind.hitTasks, .hitSteps, .hitNotes, .hitCategories, .hitMemories].compactMap { kind in
             guard let tasks = buckets[kind] else { return nil }
             let ordered = tasks.sorted { a, b in
                 a.isCompleted != b.isCompleted ? b.isCompleted : (a.createdAt, a.id) > (b.createdAt, b.id)
@@ -374,8 +298,6 @@ public struct Queries {
             return TaskSection(kind: kind, tasks: ordered)
         }
     }
-
-    // MARK: Badge
 
     public var badgeCount: Int {
         switch settings.badge {
@@ -385,13 +307,17 @@ public struct Queries {
             return count(.myDay)
         case .dueAndOverdue:
             return state.tasks.values.filter { task in
-                guard !task.isCompleted, let day = plannedDay(task) else { return false }
+                guard !task.isCompleted, isActive(task), let day = plannedDay(task) else { return false }
                 return day <= today
             }.count
         }
     }
 
-    /// Whether the sidebar shows this smart list right now.
+    public func pendingReminders(after now: Date, limit: Int) -> [TodoTask] {
+        let pending = state.tasks.values.filter { !$0.isCompleted && isActive($0) && ($0.reminderAt ?? .distantPast) > now }
+        return Array(pending.sorted { ($0.reminderAt!, $0.id) < ($1.reminderAt!, $1.id) }.prefix(limit))
+    }
+
     public func isVisible(_ container: Container) -> Bool {
         guard let key = container.smartKey, container != .myDay else { return true }
         if settings.hiddenSmartLists.contains(key) { return false }

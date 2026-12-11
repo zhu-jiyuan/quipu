@@ -7,12 +7,10 @@ public struct DatabaseError: Error, CustomStringConvertible {
 
 private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-/// Thin SQLite layer: load the whole document, and apply a diff between two documents in one transaction.
 public final class Database {
     private var handle: OpaquePointer?
 
-    /// Bump when `migrations` grows. `PRAGMA user_version` records what has been applied.
-    private static let migrations: [String] = [
+    static let migrations: [String] = [
         """
         CREATE TABLE list_groups (
             id TEXT PRIMARY KEY,
@@ -77,6 +75,14 @@ public final class Database {
         ALTER TABLE list_groups ADD COLUMN color TEXT NOT NULL DEFAULT 'blue';
         ALTER TABLE list_groups ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder';
         """,
+        """
+        ALTER TABLE lists ADD COLUMN archived_at REAL;
+        CREATE TABLE kept_recaps (
+            id TEXT PRIMARY KEY,
+            kept_at REAL NOT NULL,
+            content TEXT NOT NULL
+        );
+        """,
     ]
 
     public init(path: String) throws {
@@ -122,8 +128,6 @@ public final class Database {
         }
     }
 
-    // MARK: Statements
-
     private struct Row {
         let statement: OpaquePointer
         func string(_ i: Int32) -> String { String(cString: sqlite3_column_text(statement, i)) }
@@ -133,7 +137,6 @@ public final class Database {
         func int(_ i: Int32) -> Int { Int(sqlite3_column_int64(statement, i)) }
         func bool(_ i: Int32) -> Bool { sqlite3_column_int64(statement, i) != 0 }
         func double(_ i: Int32) -> Double { sqlite3_column_double(statement, i) }
-        // Reference-date seconds are what Date stores, so the value round-trips exactly.
         func date(_ i: Int32) -> Date { Date(timeIntervalSinceReferenceDate: double(i)) }
         func optionalDate(_ i: Int32) -> Date? {
             sqlite3_column_type(statement, i) == SQLITE_NULL ? nil : date(i)
@@ -188,8 +191,6 @@ public final class Database {
         }
     }
 
-    // MARK: Load
-
     public func load() throws -> TodoState {
         var state = TodoState()
         try query("SELECT id, name, position, is_expanded, color, icon FROM list_groups") { r in
@@ -201,7 +202,7 @@ public final class Database {
         }
         try query("""
             SELECT id, title, group_id, position, is_inbox, sticker_shape, sticker_color, sort_type, sort_ascending,
-                   show_completed, created_at
+                   show_completed, created_at, archived_at
             FROM lists
             """) { r in
             let list = TaskList(
@@ -216,9 +217,14 @@ public final class Database {
                 ),
                 sort: SortOrder(type: SortType(rawValue: r.string(7)) ?? .manual, ascending: r.bool(8)),
                 showCompleted: r.bool(9),
-                createdAt: r.date(10)
+                createdAt: r.date(10),
+                archivedAt: r.optionalDate(11)
             )
             state.lists[list.id] = list
+        }
+        try query("SELECT id, kept_at, content FROM kept_recaps") { r in
+            let kept = KeptRecap(id: r.string(0), keptAt: r.date(1), content: r.string(2))
+            state.keptRecaps[kept.id] = kept
         }
         let decoder = JSONDecoder()
         try query("""
@@ -256,10 +262,6 @@ public final class Database {
         return state
     }
 
-    // MARK: Save
-
-    /// Writes only what changed. Parents are upserted before children and children removed before
-    /// parents, so foreign keys hold at every statement and ON DELETE CASCADE never fires unexpectedly.
     public func apply(from old: TodoState, to new: TodoState) throws {
         try transaction {
             try upsertChanged(old.groups, new.groups, upsert)
@@ -267,6 +269,8 @@ public final class Database {
             try upsertChanged(old.tasks, new.tasks, upsert)
             try upsertChanged(old.steps, new.steps, upsert)
             try upsertChanged(old.attachments, new.attachments, upsert)
+            try upsertChanged(old.keptRecaps, new.keptRecaps, upsert)
+            try deleteRemoved(old.keptRecaps, new.keptRecaps, "kept_recaps")
             try deleteRemoved(old.attachments, new.attachments, "attachments")
             try deleteRemoved(old.steps, new.steps, "steps")
             try deleteRemoved(old.tasks, new.tasks, "tasks")
@@ -285,38 +289,36 @@ public final class Database {
         }
     }
 
-    // ON CONFLICT DO UPDATE rather than INSERT OR REPLACE for rows with children: REPLACE deletes the
-    // old row first, which would cascade to the row's tasks or steps, or take a group's lists out of it.
-    private func upsert(_ g: ListGroup) throws {
+    private func upsert(_ table: String, _ row: KeyValuePairs<String, Value>) throws {
+        let columns = row.map(\.key)
         try run(
             """
-            INSERT INTO list_groups (id, name, position, is_expanded, color, icon) VALUES (?,?,?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET
-                name=excluded.name, position=excluded.position, is_expanded=excluded.is_expanded,
-                color=excluded.color, icon=excluded.icon
+            INSERT INTO \(table) (\(columns.joined(separator: ", "))) VALUES (\(columns.map { _ in "?" }.joined(separator: ",")))
+            ON CONFLICT(id) DO UPDATE SET \(columns.dropFirst().map { "\($0)=excluded.\($0)" }.joined(separator: ", "))
             """,
-            [.text(g.id), .text(g.name), .real(g.position), .bool(g.isExpanded), .text(g.color.rawValue), .text(g.icon.rawValue)]
+            row.map(\.value)
         )
     }
 
+    private func upsert(_ g: ListGroup) throws {
+        try upsert("list_groups", [
+            "id": .text(g.id), "name": .text(g.name), "position": .real(g.position), "is_expanded": .bool(g.isExpanded),
+            "color": .text(g.color.rawValue), "icon": .text(g.icon.rawValue),
+        ])
+    }
+
     private func upsert(_ l: TaskList) throws {
-        try run(
-            """
-            INSERT INTO lists (id, title, group_id, position, is_inbox, sticker_shape, sticker_color, sort_type,
-                               sort_ascending, show_completed, created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET
-                title=excluded.title, group_id=excluded.group_id, position=excluded.position,
-                is_inbox=excluded.is_inbox, sticker_shape=excluded.sticker_shape,
-                sticker_color=excluded.sticker_color, sort_type=excluded.sort_type,
-                sort_ascending=excluded.sort_ascending, show_completed=excluded.show_completed
-            """,
-            [
-                .text(l.id), .text(l.title), .text(l.groupID), .real(l.position), .bool(l.isInbox),
-                .text(l.sticker.shape.rawValue), .text(l.sticker.color.rawValue),
-                .text(l.sort.type.rawValue), .bool(l.sort.ascending), .bool(l.showCompleted), .date(l.createdAt),
-            ]
-        )
+        try upsert("lists", [
+            "id": .text(l.id), "title": .text(l.title), "group_id": .text(l.groupID), "position": .real(l.position),
+            "is_inbox": .bool(l.isInbox), "sticker_shape": .text(l.sticker.shape.rawValue),
+            "sticker_color": .text(l.sticker.color.rawValue), "sort_type": .text(l.sort.type.rawValue),
+            "sort_ascending": .bool(l.sort.ascending), "show_completed": .bool(l.showCompleted),
+            "created_at": .date(l.createdAt), "archived_at": .date(l.archivedAt),
+        ])
+    }
+
+    private func upsert(_ k: KeptRecap) throws {
+        try upsert("kept_recaps", ["id": .text(k.id), "kept_at": .date(k.keptAt), "content": .text(k.content)])
     }
 
     private func upsert(_ t: TodoTask) throws {
@@ -324,37 +326,26 @@ public final class Database {
         encoder.outputFormatting = .sortedKeys
         let recurrence = try t.recurrence.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
         let categories = String(decoding: try encoder.encode(t.categories), as: UTF8.self)
-        try run(
-            """
-            INSERT INTO tasks (id, list_id, title, note, is_important, completed_at, due_day, reminder_at, recurrence,
-                               committed_day, committed_order, postponed_day, categories, position, created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET
-                list_id=excluded.list_id, title=excluded.title, note=excluded.note, is_important=excluded.is_important,
-                completed_at=excluded.completed_at, due_day=excluded.due_day, reminder_at=excluded.reminder_at,
-                recurrence=excluded.recurrence, committed_day=excluded.committed_day,
-                committed_order=excluded.committed_order, postponed_day=excluded.postponed_day,
-                categories=excluded.categories, position=excluded.position
-            """,
-            [
-                .text(t.id), .text(t.listID), .text(t.title), .text(t.note), .bool(t.isImportant), .date(t.completedAt),
-                .day(t.dueDay), .date(t.reminderAt), .text(recurrence), .day(t.committedDay), .real(t.committedOrder),
-                .day(t.postponedDay), .text(categories), .real(t.position), .date(t.createdAt),
-            ]
-        )
+        try upsert("tasks", [
+            "id": .text(t.id), "list_id": .text(t.listID), "title": .text(t.title), "note": .text(t.note),
+            "is_important": .bool(t.isImportant), "completed_at": .date(t.completedAt), "due_day": .day(t.dueDay),
+            "reminder_at": .date(t.reminderAt), "recurrence": .text(recurrence), "committed_day": .day(t.committedDay),
+            "committed_order": .real(t.committedOrder), "postponed_day": .day(t.postponedDay),
+            "categories": .text(categories), "position": .real(t.position), "created_at": .date(t.createdAt),
+        ])
     }
 
     private func upsert(_ s: TaskStep) throws {
-        try run(
-            "INSERT OR REPLACE INTO steps (id, task_id, title, is_completed, position) VALUES (?,?,?,?,?)",
-            [.text(s.id), .text(s.taskID), .text(s.title), .bool(s.isCompleted), .real(s.position)]
-        )
+        try upsert("steps", [
+            "id": .text(s.id), "task_id": .text(s.taskID), "title": .text(s.title), "is_completed": .bool(s.isCompleted),
+            "position": .real(s.position),
+        ])
     }
 
     private func upsert(_ a: Attachment) throws {
-        try run(
-            "INSERT OR REPLACE INTO attachments (id, task_id, name, size, added_at) VALUES (?,?,?,?,?)",
-            [.text(a.id), .text(a.taskID), .text(a.name), .int(a.size), .date(a.addedAt)]
-        )
+        try upsert("attachments", [
+            "id": .text(a.id), "task_id": .text(a.taskID), "name": .text(a.name), "size": .int(a.size),
+            "added_at": .date(a.addedAt),
+        ])
     }
 }

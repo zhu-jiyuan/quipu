@@ -2,8 +2,6 @@ import AppKit
 import SwiftUI
 import TodoCore
 
-/// The printing of a receipt, step by step: paper feeds out, the total counts up, the bars grow, the
-/// stamp comes down and stickers fly. Views read the step they are at; with reduced motion, all at once.
 @MainActor @Observable
 final class ReceiptMotion {
     var feed = 1.0
@@ -50,7 +48,6 @@ final class ReceiptMotion {
         }
     }
 
-    /// The words are in: the title goes on and the note types out, once the receipt is half out.
     func reveal(length: Int) {
         typing?.cancel()
         guard !still else {
@@ -75,10 +72,11 @@ final class ReceiptMotion {
     }
 }
 
-/// Looking back over a period: what was done, printed as a receipt in the current theme, with a
-/// picture to share.
-struct RecapSheet: View {
+struct RecapMaker: View {
     let model: AppModel
+    let say: (String) -> Void
+    let back: () -> Void
+    let keep: (ID) -> Void
     @State private var period: RecapPeriod? = .week
     @State private var start: Day
     @State private var end: Day
@@ -88,13 +86,15 @@ struct RecapSheet: View {
     @State private var motion = ReceiptMotion()
     @State private var receiptHeight: CGFloat = 900
     @State private var poster: CGImage?
-    @State private var toast: String?
     @Environment(\.journal) private var journal
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(model: AppModel) {
+    init(model: AppModel, say: @escaping (String) -> Void, back: @escaping () -> Void, keep: @escaping (ID) -> Void) {
         self.model = model
+        self.say = say
+        self.back = back
+        self.keep = keep
         _start = State(initialValue: RecapPeriod.week.start(today: model.currentDay, calendar: model.store.calendar))
         _end = State(initialValue: model.currentDay)
     }
@@ -106,7 +106,7 @@ struct RecapSheet: View {
     }
 
     private var content: RecapContent {
-        RecapContent(model: model, recap: recap, period: period, writing: writing, tone: tone, variant: variant)
+        RecapContent(store: model.store, today: model.currentDay, recap: recap, period: period, writing: writing, tone: tone, variant: variant)
     }
 
     var body: some View {
@@ -118,29 +118,12 @@ struct RecapSheet: View {
                 .background(journal.card)
                 .overlay(alignment: .leading) { Rectangle().fill(journal.ink.opacity(0.1)).frame(width: 1) }
         }
-        .frame(width: 1060, height: 790)
-        .background(PaperBackground())
-        .overlay(alignment: .bottom) {
-            if let toast {
-                Text(toast)
-                    .font(.system(size: 13))
-                    .foregroundStyle(journal.card)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(journal.ink))
-                    .padding(.bottom, 24)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .testID("recap-toast", value: toast)
-            }
-        }
-        .animation(.snappy, value: toast)
-        // The period's name is in the words, so today and this week get their own even on a Monday.
         .task(id: "\(period?.rawValue ?? "custom") \(start)…\(end)") { await write() }
-        .onChange(of: "\(content.title)|\(content.comment)|\(content.total)|\(content.range)", initial: true) { renderPoster(content) }
+        .onChange(of: "\(content.title)|\(content.comment)|\(content.total)|\(content.range)", initial: true) {
+            poster = PosterView.picture(of: content, journal: journal)
+        }
         .testID("recap-sheet")
     }
-
-    // MARK: The printer and the receipt
 
     private func stage(_ content: RecapContent) -> some View {
         ScrollView {
@@ -171,19 +154,22 @@ struct RecapSheet: View {
         .overlay { Confetti(start: motion.confetti).allowsHitTesting(false) }
     }
 
-    // MARK: Choices and sharing
-
     private func panel(_ content: RecapContent) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(L("Recap")).font(journal.title(28))
-                    Spacer()
-                    Button { dismiss() } label: { Image(systemName: "xmark").foregroundStyle(journal.muted) }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Button(action: back) {
+                            Label(L("Memories"), systemImage: "chevron.left").foregroundStyle(journal.inkBlue)
+                        }
                         .buttonStyle(.plain)
-                        .keyboardShortcut(.cancelAction)
-                        .help(L("Close"))
-                        .testID("recap-close")
+                        Spacer()
+                        Button { dismiss() } label: { Image(systemName: "xmark").foregroundStyle(journal.muted) }
+                            .buttonStyle(.plain)
+                            .keyboardShortcut(.cancelAction)
+                            .help(L("Close"))
+                    }
+                    Text(L("Make a receipt")).font(journal.title(28))
                 }
                 section(L("Period")) {
                     FlowRow {
@@ -192,7 +178,6 @@ struct RecapSheet: View {
                                 .testID("recap-\(choice.rawValue)")
                         }
                         Chip(text: L("Custom"), on: period == nil) { period = nil }
-                            .testID("recap-custom")
                     }
                     if period == nil {
                         HStack(spacing: 12) {
@@ -237,30 +222,13 @@ struct RecapSheet: View {
                 }
                 section(L("Picture to share")) {
                     if let poster {
-                        Image(decorative: poster, scale: 3)
+                        Image(decorative: poster, scale: PosterView.scale)
                             .resizable()
                             .aspectRatio(3 / 4, contentMode: .fit)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
                     }
-                    Grid(horizontalSpacing: 8, verticalSpacing: 8) {
-                        GridRow {
-                            Button { save() } label: { Text(L("Save picture")).frame(maxWidth: .infinity) }
-                                .buttonStyle(.borderedProminent)
-                                .tint(journal.inkBlue)
-                            Button { copyPicture() } label: { Text(L("Copy picture")).frame(maxWidth: .infinity) }
-                        }
-                        GridRow {
-                            if let poster {
-                                ShareLink(item: Image(decorative: poster, scale: 3), preview: SharePreview(fileName(content), image: Image(decorative: poster, scale: 3))) {
-                                    Text(L("Share…")).frame(maxWidth: .infinity)
-                                }
-                            }
-                            Button { ReceiptPrinter.print(content, journal: journal) } label: { Text(L("Print receipt…")).frame(maxWidth: .infinity) }
-                                .keyboardShortcut("p")
-                        }
-                    }
-                    .controlSize(.large)
+                    ReceiptButtons(content: content, poster: poster, say: say)
                     Text(L("A 1080 × 1440 picture, for Moments or Xiaohongshu. The printed receipt has the full list."))
                         .font(.system(size: 12))
                         .foregroundStyle(journal.muted)
@@ -270,6 +238,24 @@ struct RecapSheet: View {
             .padding(22)
         }
         .scrollIndicators(.never)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Button { keepReceipt(content) } label: {
+                    Label(L("Keep in Memories"), systemImage: "archivebox").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(journal.inkBlue)
+                .controlSize(.large)
+                .testID("recap-keep")
+                Text(L("Only kept receipts stay; looking keeps nothing."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(journal.muted)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+            .background(journal.card)
+            .overlay(alignment: .top) { Rectangle().fill(journal.ink.opacity(0.08)).frame(height: 1) }
+        }
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
@@ -279,75 +265,33 @@ struct RecapSheet: View {
         }
     }
 
-    // MARK: Actions
-
     private func pick(_ choice: RecapPeriod) {
         period = choice
         start = choice.start(today: model.currentDay, calendar: calendar)
         end = model.currentDay
     }
 
-    /// Prints the receipt, and asks for its words when a key is set; without one, or if that fails, the
-    /// plain words stay.
     private func write() async {
         writing = nil
         variant = 0
         motion.play(still: reduceMotion)
         let recap = recap
-        if model.canDraftWithAI, !recap.tasks.isEmpty {
+        if model.drafter.isReady, !recap.tasks.isEmpty {
             let prompt = RecapPrompt(
                 recap: recap, state: model.store.state, calendar: calendar,
                 language: usesChinese ? "Simplified Chinese" : "English", periodName: content.name,
-                listNames: Dictionary(uniqueKeysWithValues: model.store.state.lists.values.map { ($0.id, model.displayTitle($0)) })
+                listNames: Dictionary(uniqueKeysWithValues: model.store.state.lists.values.map { ($0.id, $0.displayTitle) })
             )
-            let result = try? await model.writeRecap(prompt)
+            let result = try? await model.drafter.writeRecap(prompt)
             guard !Task.isCancelled else { return }
             writing = result
         }
         motion.reveal(length: content.comment.count)
     }
 
-    private func renderPoster(_ content: RecapContent) {
-        let renderer = ImageRenderer(content: PosterView(content: content).journal(journal))
-        renderer.scale = 3
-        poster = renderer.cgImage
-    }
-
-    private func fileName(_ content: RecapContent) -> String {
-        "Quipu \(L("Recap")) · \(content.name) \(content.range).png".replacingOccurrences(of: "/", with: "-")
-    }
-
-    private func save() {
-        guard let poster, let png = NSBitmapImageRep(cgImage: poster).representation(using: .png, properties: [:]) else { return }
-        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        let name = fileName(content)
-        var url = folder.appendingPathComponent(name)
-        var copy = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent(name.replacingOccurrences(of: ".png", with: " \(copy).png"))
-            copy += 1
-        }
-        do {
-            try png.write(to: url)
-            say(L("Saved to Downloads: %@", url.lastPathComponent))
-        } catch {
-            say(error.localizedDescription)
-        }
-    }
-
-    private func copyPicture() {
-        guard let poster else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.writeObjects([NSImage(cgImage: poster, size: PosterView.size)])
-        say(L("Picture copied, ready to paste into WeChat"))
-    }
-
-    private func say(_ text: String) {
-        toast = text
-        Task {
-            try? await Task.sleep(for: .seconds(2.6))
-            if toast == text { toast = nil }
-        }
+    private func keepReceipt(_ content: RecapContent) {
+        guard let data = try? JSONEncoder().encode(content), let json = String(data: data, encoding: .utf8) else { return }
+        keep(model.store.keepRecap(json))
     }
 
     private func dayBinding(_ day: Binding<Day>) -> Binding<Date> {
@@ -373,7 +317,82 @@ struct RecapSheet: View {
     }
 }
 
-/// Feeds the receipt out of the printer in short jerks, as a thermal printer does.
+struct ReceiptButtons: View {
+    let content: RecapContent
+    let poster: CGImage?
+    let say: (String) -> Void
+    @Environment(\.journal) private var journal
+
+    var body: some View {
+        Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+            GridRow {
+                Button { save() } label: { Text(L("Save picture")).frame(maxWidth: .infinity) }
+                Button { copy() } label: { Text(L("Copy picture")).frame(maxWidth: .infinity) }
+            }
+            GridRow {
+                if let poster {
+                    let picture = Image(decorative: poster, scale: PosterView.scale)
+                    ShareLink(item: picture, preview: SharePreview(fileName, image: picture)) {
+                        Text(L("Share…")).frame(maxWidth: .infinity)
+                    }
+                }
+                Button { ReceiptPrinter.print(content, journal: journal) } label: { Text(L("Print receipt…")).frame(maxWidth: .infinity) }
+                    .keyboardShortcut("p")
+            }
+        }
+        .controlSize(.large)
+    }
+
+    private var fileName: String {
+        "Quipu \(L("Recap")) · \(content.name) \(content.range).png".replacingOccurrences(of: "/", with: "-")
+    }
+
+    private func save() {
+        guard let poster, let png = NSBitmapImageRep(cgImage: poster).representation(using: .png, properties: [:]) else { return }
+        let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        var url = folder.appendingPathComponent(fileName)
+        var copy = 2
+        while FileManager.default.fileExists(atPath: url.path) {
+            url = folder.appendingPathComponent(fileName.replacingOccurrences(of: ".png", with: " \(copy).png"))
+            copy += 1
+        }
+        do {
+            try png.write(to: url)
+            say(L("Saved to Downloads: %@", url.lastPathComponent))
+        } catch {
+            say(error.localizedDescription)
+        }
+    }
+
+    private func copy() {
+        guard let poster else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([NSImage(cgImage: poster, size: PosterView.size)])
+        say(L("Picture copied, ready to paste into WeChat"))
+    }
+}
+
+struct SheetToast: View {
+    let text: String?
+    @Environment(\.journal) private var journal
+
+    var body: some View {
+        ZStack {
+            if let text {
+                Text(text)
+                    .font(.system(size: 13))
+                    .foregroundStyle(journal.card)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(journal.ink))
+                    .padding(.bottom, 24)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: text)
+    }
+}
+
 private struct FeedOut: ViewModifier, Animatable {
     var progress: Double
     let height: CGFloat
@@ -405,12 +424,15 @@ private struct PrinterDevice: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.leading, 26)
                 .padding(.top, 18)
-            TimelineView(.periodic(from: .now, by: 0.12)) { context in
-                let blink = motion.printing && Int(context.date.timeIntervalSinceReferenceDate / 0.12) % 2 == 0
-                Circle()
-                    .fill(Color(red: 0.37, green: 0.75, blue: 0.45))
-                    .frame(width: 10, height: 10)
-                    .opacity(blink ? 0.25 : 1)
+            let light = Circle().fill(Color(red: 0.37, green: 0.75, blue: 0.45)).frame(width: 10, height: 10)
+            Group {
+                if motion.printing {
+                    TimelineView(.periodic(from: .now, by: 0.12)) { context in
+                        light.opacity(Int(context.date.timeIntervalSinceReferenceDate / 0.12) % 2 == 0 ? 0.25 : 1)
+                    }
+                } else {
+                    light
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             .padding(.trailing, 28)
@@ -427,7 +449,6 @@ private struct PrinterDevice: View {
     }
 }
 
-/// Stickers in the theme's colours and shapes, thrown up when the stamp lands.
 private struct Confetti: View {
     let start: Date?
     @Environment(\.journal) private var journal
@@ -495,7 +516,6 @@ private struct Chip: View {
     }
 }
 
-/// Lays its children out in rows, wrapping to a new row when one is full.
 private struct FlowRow: Layout {
     var spacing: CGFloat = 6
 

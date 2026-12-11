@@ -1,8 +1,4 @@
 #!/bin/sh
-# Runs the end-to-end test in a debug build against a throwaway data directory.
-# Run through `mise run macos:self-test`, which selects Xcode's toolchain.
-# Usage: mise run macos:self-test [SCENARIO ...] [app arguments, e.g. -AppleLanguages "(zh-Hans)"]
-# With no scenario it runs them all. Screenshots go to build/self-test.
 set -eu
 cd "$(dirname "$0")/.."
 

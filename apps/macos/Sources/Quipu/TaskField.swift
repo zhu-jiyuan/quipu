@@ -1,15 +1,13 @@
 import AppKit
 import SwiftUI
 
-/// The add field. A plain AppKit text field, because it has to tint the words the date parser read
-/// while they are being typed, which SwiftUI's TextField cannot.
 struct TaskField: NSViewRepresentable {
     @Binding var text: String
+    var placeholder: NSAttributedString
     var marks: [NSRange]
     var font: NSFont
     var textColor: NSColor
     var markColor: NSColor
-    /// Bumped to move keyboard focus here.
     var focusRequest: Int
     var onSubmit: () -> Void
     var onCancel: () -> Void
@@ -31,6 +29,7 @@ struct TaskField: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         if field.stringValue != text { field.stringValue = text }
+        field.placeholderAttributedString = placeholder
         field.font = font
         field.textColor = textColor
         if coordinator.focusRequest != focusRequest {
@@ -69,7 +68,6 @@ struct TaskField: NSViewRepresentable {
             return true
         }
 
-        /// Temporary attributes on the field editor: they tint the text without becoming part of it.
         func applyMarks(to field: NSTextField) {
             guard let editor = field.currentEditor() as? NSTextView, let layout = editor.layoutManager else { return }
             let length = (editor.string as NSString).length

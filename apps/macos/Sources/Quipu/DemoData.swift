@@ -1,7 +1,6 @@
 import Foundation
 import TodoCore
 
-/// Sample content for `--seed-demo`. Only ever applied to an empty database.
 enum DemoData {
     static func seed(_ store: TodoStore) {
         let today = store.today

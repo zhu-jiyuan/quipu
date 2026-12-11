@@ -1,37 +1,40 @@
 import Foundation
 import Observation
 
-/// The single source of truth. Every change goes through `mutate`, which is what gives the app
-/// undo for free and keeps memory and SQLite from drifting apart.
 @Observable
 public final class TodoStore {
     public private(set) var state: TodoState
-    public var settings: AppSettings
-    /// Set when a write failed and the change was rolled back, so the UI can say so.
+    public var settings: AppSettings {
+        didSet {
+            guard settings != oldValue, let settingsFile else { return }
+            do {
+                try settings.json.write(to: settingsFile, options: .atomic)
+            } catch {
+                lastError = String(describing: error)
+            }
+        }
+    }
     public var lastError: String?
 
     public var now: () -> Date
     public var calendar: Calendar
 
     @ObservationIgnored private let database: Database?
+    @ObservationIgnored private let settingsFile: URL?
     @ObservationIgnored private var undoStack: [TodoState] = []
     @ObservationIgnored private var redoStack: [TodoState] = []
     @ObservationIgnored private var lastCoalesceKey: String?
-    private var undoDepth = 0
-    private var redoDepth = 0
     private static let undoLimit = 100
-
-    public var canUndo: Bool { undoDepth > 0 }
-    public var canRedo: Bool { redoDepth > 0 }
 
     public init(
         database: Database? = nil,
-        settings: AppSettings = AppSettings(),
+        settingsFile: URL? = nil,
         now: @escaping () -> Date = Date.init,
         calendar: Calendar = .current
     ) throws {
         self.database = database
-        self.settings = settings
+        self.settingsFile = settingsFile
+        self.settings = settingsFile.flatMap { try? AppSettings(json: Data(contentsOf: $0)) } ?? AppSettings()
         self.now = now
         self.calendar = calendar
         self.state = try database?.load() ?? TodoState()
@@ -47,9 +50,6 @@ public final class TodoStore {
         Queries(state: state, settings: settings, today: today, calendar: calendar)
     }
 
-    // MARK: Mutation core
-
-    /// - Parameter coalesce: consecutive changes sharing a key form one undo step (typing in a note).
     public func mutate(recordUndo: Bool = true, coalesce: String? = nil, _ body: (inout TodoState) -> Void) {
         var next = state
         body(&next)
@@ -67,68 +67,42 @@ public final class TodoStore {
             }
             redoStack.removeAll()
             lastCoalesceKey = coalesce
-            syncDepths()
         }
         state = next
     }
 
-    public func undo() {
-        guard let target = undoStack.last, restore(target) else { return }
-        undoStack.removeLast()
-        redoStack.append(previousState)
-        finishHistoryStep()
-    }
+    public func undo() { travel(from: &undoStack, to: &redoStack) }
 
-    public func redo() {
-        guard let target = redoStack.last, restore(target) else { return }
-        redoStack.removeLast()
-        undoStack.append(previousState)
-        finishHistoryStep()
-    }
+    public func redo() { travel(from: &redoStack, to: &undoStack) }
 
-    @ObservationIgnored private var previousState = TodoState()
-
-    /// Writes `target` through and makes it current. The entry stays on its stack if the write fails.
-    private func restore(_ target: TodoState) -> Bool {
+    private func travel(from: inout [TodoState], to: inout [TodoState]) {
+        guard let target = from.last else { return }
         do {
             try database?.apply(from: state, to: target)
         } catch {
             lastError = String(describing: error)
-            return false
+            return
         }
-        previousState = state
+        from.removeLast()
+        to.append(state)
         state = target
-        return true
-    }
-
-    private func finishHistoryStep() {
         lastCoalesceKey = nil
-        syncDepths()
     }
 
-    private func syncDepths() {
-        undoDepth = undoStack.count
-        redoDepth = redoStack.count
-    }
-
-    // MARK: Tasks
-
-    /// Adds a task the way the container implies: My Day commits it, Important stars it, Planned dues it
-    /// today, and every smart list files it in the inbox. `ignoring` holds phrases not to read as dates.
     @discardableResult
     public func addTask(title rawTitle: String, to container: Container, dueDay: Day? = nil, ignoring: [String] = []) -> ID? {
-        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        var draft = settings.recognizeDates
-            ? DateParser(now: now(), calendar: calendar)
-                .parse(trimmed, removeRecognizedText: settings.removeDateText, ignoring: ignoring)
-            : TaskDraft(title: trimmed)
+        guard !rawTitle.isBlank else { return nil }
+        var draft = draft(from: rawTitle.trimmed, ignoring: ignoring)
         if let dueDay { draft.dueDay = dueDay }
         return addTasks([draft], to: container).first
     }
 
-    /// Adds drafts as one step, so one undo takes them all back. Each lands as `addTask` describes, in
-    /// the draft's own list if it names one.
+    public func draft(from text: String, ignoring: [String] = []) -> TaskDraft {
+        guard settings.recognizeDates else { return TaskDraft(title: text) }
+        return DateParser(now: now(), calendar: calendar)
+            .parse(text, removeRecognizedText: settings.removeDateText, ignoring: ignoring)
+    }
+
     @discardableResult
     public func addTasks(_ drafts: [TaskDraft], to container: Container) -> [ID] {
         guard container != .completed else { return [] }
@@ -140,12 +114,10 @@ public final class TodoStore {
         } else {
             return []
         }
-        // Added one by one to the top, they would read bottom-up.
-        let ordered = settings.addNewTasksOnTop ? Array(drafts.reversed()) : drafts
         var ids: [ID] = []
         mutate { state in
-            for draft in ordered {
-                let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            for draft in arriving(drafts) {
+                let title = draft.title.trimmed
                 guard !title.isEmpty else { continue }
                 let listID = draft.listID.flatMap { state.lists[$0] == nil ? nil : $0 } ?? fallback
                 var task = TodoTask(
@@ -179,7 +151,11 @@ public final class TodoStore {
                 ids.append(task.id)
             }
         }
-        return settings.addNewTasksOnTop ? ids.reversed() : ids
+        return arriving(ids)
+    }
+
+    private func arriving<Item>(_ items: [Item]) -> [Item] {
+        settings.addNewTasksOnTop ? items.reversed() : items
     }
 
     private func edgePosition(inList listID: ID, in state: TodoState? = nil) -> Double {
@@ -195,19 +171,17 @@ public final class TodoStore {
     }
 
     public func setTitle(_ title: String, task id: ID) {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        mutate { $0.tasks[id]?.title = trimmed }
+        guard !title.isBlank else { return }
+        mutate { $0.tasks[id]?.title = title.trimmed }
     }
 
     public func setNote(_ note: String, task id: ID) {
         mutate(coalesce: "note:\(id)") { $0.tasks[id]?.note = note }
     }
 
-    /// Flips all of `ids` to one value: if any is still open, they all complete.
-    public func toggleCompleted(_ ids: [ID]) {
+    @discardableResult
+    public func toggleCompleted(_ ids: [ID]) -> Bool {
         let tasks = ids.compactMap { state.tasks[$0] }
-        guard !tasks.isEmpty else { return }
         let complete = tasks.contains { !$0.isCompleted }
         let timestamp = now()
         mutate { state in
@@ -218,10 +192,9 @@ public final class TodoStore {
                 }
             }
         }
+        return complete
     }
 
-    /// Completing a repeating task leaves it completed and creates the next one, with unfinished
-    /// steps so the checklist starts over.
     private func spawnNextOccurrence(of task: TodoTask, in state: inout TodoState) {
         guard let recurrence = task.recurrence else { return }
         let from = task.dueDay ?? today
@@ -234,10 +207,7 @@ public final class TodoStore {
         next.committedDay = nil
         next.postponedDay = nil
         next.createdAt = now()
-        if let reminder = task.reminderAt {
-            let time = calendar.dateComponents([.hour, .minute], from: reminder)
-            next.reminderAt = nextDay.date(calendar: calendar, hour: time.hour ?? 9, minute: time.minute ?? 0)
-        }
+        next.reminderAt = task.reminderAt.map { nextDay.date(atTimeOf: $0, calendar: calendar) }
         state.tasks[next.id] = next
         for step in state.steps(of: task.id) {
             var copy = step
@@ -266,7 +236,7 @@ public final class TodoStore {
         var order = nextCommittedOrder()
         let step: Double = settings.addNewTasksOnTop ? -1 : 1
         mutate { state in
-            for task in tasks {
+            for task in arriving(tasks) {
                 if add {
                     guard !q.isInMyDay(task) else { continue }
                     state.tasks[task.id]?.committedDay = day
@@ -285,7 +255,6 @@ public final class TodoStore {
         mutate { state in
             for id in ids {
                 state.tasks[id]?.dueDay = day
-                // A repeating task needs a date to repeat from.
                 if day == nil { state.tasks[id]?.recurrence = nil }
             }
         }
@@ -318,11 +287,24 @@ public final class TodoStore {
         var position = edgePosition(inList: listID)
         let step: Double = settings.addNewTasksOnTop ? -1 : 1
         mutate { state in
-            for id in ids where state.tasks[id] != nil && state.tasks[id]?.listID != listID {
+            for id in arriving(ids) where state.tasks[id] != nil && state.tasks[id]?.listID != listID {
                 state.tasks[id]?.listID = listID
                 state.tasks[id]?.position = position
                 position += step
             }
+        }
+    }
+
+    public func put(_ ids: [ID], into container: Container) {
+        let q = queries
+        func those(_ isOutside: (TodoTask) -> Bool) -> [ID] { ids.filter { state.tasks[$0].map(isOutside) ?? false } }
+        switch container {
+        case .myDay: toggleMyDay(those { !q.isInMyDay($0) })
+        case .important: toggleImportant(those { !$0.isImportant })
+        case .planned: setDueDay(today, tasks: those { $0.dueDay == nil })
+        case .completed: toggleCompleted(those { !$0.isCompleted })
+        case .all: break
+        case .list(let id): moveTasks(ids, toList: id)
         }
     }
 
@@ -338,8 +320,6 @@ public final class TodoStore {
         for file in state.attachments.values where file.taskID == id { state.attachments[file.id] = nil }
     }
 
-    /// Reorders a visible run of rows. Moved rows land between their new neighbours by fractional
-    /// position, so only they are written, not the whole list.
     public func reorderTasks(visible: [ID], moving: IndexSet, to destination: Int, in container: Container) {
         var ids = visible
         let moved = moving.sorted().map { ids[$0] }
@@ -347,10 +327,8 @@ public final class TodoStore {
         for index in moving.sorted(by: >) { ids.remove(at: index) }
         ids.insert(contentsOf: moved, at: insertAt)
 
-        func key(_ id: ID) -> Double? {
-            guard let task = state.tasks[id] else { return nil }
-            return container == .myDay ? task.committedOrder : task.position
-        }
+        let placed = container.placement
+        func key(_ id: ID) -> Double? { state.tasks[id]?[keyPath: placed] }
         let before = insertAt > 0 ? key(ids[insertAt - 1]) : nil
         let afterIndex = insertAt + moved.count
         let after = afterIndex < ids.count ? key(ids[afterIndex]) : nil
@@ -373,24 +351,16 @@ public final class TodoStore {
         }
         mutate { state in
             for (offset, id) in moved.enumerated() {
-                let value = lower + gap * Double(offset + 1)
-                if container == .myDay {
-                    state.tasks[id]?.committedOrder = value
-                } else {
-                    state.tasks[id]?.position = value
-                }
+                state.tasks[id]?[keyPath: placed] = lower + gap * Double(offset + 1)
             }
         }
     }
 
-    // MARK: Steps
-
     @discardableResult
     public func addStep(title: String, task id: ID) -> ID? {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, state.tasks[id] != nil else { return nil }
+        guard !title.isBlank, state.tasks[id] != nil else { return nil }
         let position = (state.steps(of: id).map(\.position).max() ?? -1) + 1
-        let step = TaskStep(taskID: id, title: trimmed, position: position)
+        let step = TaskStep(taskID: id, title: title.trimmed, position: position)
         mutate { $0.steps[step.id] = step }
         return step.id
     }
@@ -402,16 +372,14 @@ public final class TodoStore {
     }
 
     public func setStepTitle(_ title: String, step id: ID) {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        mutate { $0.steps[id]?.title = trimmed }
+        guard !title.isBlank else { return }
+        mutate { $0.steps[id]?.title = title.trimmed }
     }
 
     public func deleteStep(_ id: ID) {
         mutate { $0.steps[id] = nil }
     }
 
-    /// Turns a step into a task in the same list, placed where a new task would go.
     @discardableResult
     public func promoteStep(_ id: ID) -> ID? {
         guard let step = state.steps[id], let parent = state.tasks[step.taskID] else { return nil }
@@ -429,8 +397,6 @@ public final class TodoStore {
         return task.id
     }
 
-    // MARK: Attachments
-
     public func addAttachment(_ attachment: Attachment) {
         mutate { $0.attachments[attachment.id] = attachment }
     }
@@ -439,9 +405,6 @@ public final class TodoStore {
         mutate { $0.attachments[id] = nil }
     }
 
-    // MARK: Lists
-
-    /// "Untitled list", then "Untitled list (1)", (2)…
     public func uniqueListTitle(_ base: String) -> String {
         let taken = Set(state.lists.values.map(\.title))
         guard taken.contains(base) else { return base }
@@ -456,15 +419,19 @@ public final class TodoStore {
         return (positions.max() ?? -1) + 1
     }
 
+    public var nextSticker: Sticker {
+        let (shapes, colors) = (Sticker.Shape.allCases, Sticker.Color.allCases)
+        let n = state.lists.count
+        return Sticker(shapes[(n + n / colors.count) % shapes.count], colors[n % colors.count])
+    }
+
     @discardableResult
-    /// Without a sticker, lists take the palette colours in turn so neighbours differ.
     public func createList(title: String, group: ID? = nil, sticker: Sticker? = nil) -> ID {
-        let colors = Sticker.Color.allCases
         let list = TaskList(
             title: uniqueListTitle(title),
             groupID: group,
             position: nextSidebarPosition(group: group),
-            sticker: sticker ?? Sticker(.circle, colors[state.lists.count % colors.count]),
+            sticker: sticker ?? nextSticker,
             createdAt: now()
         )
         mutate { $0.lists[list.id] = list }
@@ -472,9 +439,8 @@ public final class TodoStore {
     }
 
     public func renameList(_ id: ID, to title: String) {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, state.lists[id]?.isInbox == false else { return }
-        mutate { $0.lists[id]?.title = trimmed }
+        guard !title.isBlank, state.lists[id]?.isInbox == false else { return }
+        mutate(coalesce: "list-name-\(id)") { $0.lists[id]?.title = title.trimmed }
     }
 
     public func deleteList(_ id: ID) {
@@ -485,10 +451,8 @@ public final class TodoStore {
         }
     }
 
-    /// Copies the list and its open and completed tasks with steps. Attachments stay with the original,
-    /// because their files live under the original task's folder.
     @discardableResult
-    public func duplicateList(_ id: ID, copySuffix: String = "copy") -> ID? {
+    public func duplicateList(_ id: ID, copySuffix: String) -> ID? {
         guard let source = state.lists[id] else { return nil }
         var copy = source
         copy.id = newID()
@@ -523,7 +487,7 @@ public final class TodoStore {
     }
 
     public func setSticker(_ sticker: Sticker, list id: ID) {
-        mutate { $0.lists[id]?.sticker = sticker }
+        mutate(coalesce: "list-look-\(id)") { $0.lists[id]?.sticker = sticker }
     }
 
     public func setSort(_ sort: SortOrder, for container: Container) {
@@ -542,41 +506,60 @@ public final class TodoStore {
         }
     }
 
-    public func moveList(_ id: ID, toGroup group: ID?) {
-        guard state.lists[id]?.isInbox == false, state.lists[id]?.groupID != group else { return }
-        let position = nextSidebarPosition(group: group)
+    public func moveList(_ id: ID, toGroup group: ID?, at index: Int? = nil) {
+        guard state.lists[id]?.isInbox == false else { return }
+        let shown = state.lists(inGroup: group).map(\.id)
+        var ids = shown.filter { $0 != id }
+        ids.insert(id, at: shown.prefix(max(index ?? shown.count, 0)).filter { $0 != id }.count)
         mutate { state in
             state.lists[id]?.groupID = group
-            state.lists[id]?.position = position
-        }
-    }
-
-    /// Reorders lists within one level of the sidebar (ungrouped, or inside a group).
-    public func reorderLists(group: ID?, moving: IndexSet, to destination: Int) {
-        var ids = state.lists(inGroup: group).map(\.id)
-        let moved = moving.sorted().map { ids[$0] }
-        let insertAt = destination - moving.filter { $0 < destination }.count
-        for index in moving.sorted(by: >) { ids.remove(at: index) }
-        ids.insert(contentsOf: moved, at: insertAt)
-        mutate { state in
             for (position, id) in ids.enumerated() { state.lists[id]?.position = Double(position) }
         }
     }
 
-    // MARK: Groups
+    @discardableResult
+    public func stackList(_ id: ID, onto target: ID, groupName: String) -> ID? {
+        guard id != target, let onto = state.lists[target] else { return nil }
+        guard let group = onto.groupID else { return groupLists([target, id], name: groupName) }
+        let shown = state.lists(inGroup: group).map(\.id)
+        moveList(id, toGroup: group, at: shown.firstIndex(of: target).map { $0 + 1 })
+        return nil
+    }
+
+    public var nextGroupColor: Sticker.Color {
+        let colors = Sticker.Color.allCases
+        return colors[state.groups.count % colors.count]
+    }
 
     @discardableResult
     public func createGroup(name: String, color: Sticker.Color? = nil, icon: ListGroup.Icon = .folder) -> ID {
-        let colors = Sticker.Color.allCases
-        let group = ListGroup(
-            name: name, position: nextSidebarPosition(group: nil),
-            color: color ?? colors[state.groups.count % colors.count], icon: icon
-        )
+        let group = newGroup(name: name, color: color, icon: icon)
         mutate { $0.groups[group.id] = group }
         return group.id
     }
 
-    /// Picking colours and icons one after another is one undo step.
+    @discardableResult
+    public func groupLists(_ ids: [ID], name: String) -> ID? {
+        let lists = ids.compactMap { state.lists[$0] }.filter { !$0.isInbox && !$0.isArchived }
+        guard !lists.isEmpty else { return nil }
+        let group = newGroup(name: name, color: nil, icon: .folder)
+        mutate { state in
+            state.groups[group.id] = group
+            for (position, list) in lists.enumerated() {
+                state.lists[list.id]?.groupID = group.id
+                state.lists[list.id]?.position = Double(position)
+            }
+        }
+        return group.id
+    }
+
+    private func newGroup(name: String, color: Sticker.Color?, icon: ListGroup.Icon) -> ListGroup {
+        ListGroup(
+            name: name, position: (state.groups.values.map(\.position).min() ?? 1) - 1,
+            color: color ?? nextGroupColor, icon: icon
+        )
+    }
+
     public func setGroupLook(_ id: ID, color: Sticker.Color, icon: ListGroup.Icon) {
         mutate(coalesce: "group-look-\(id)") { state in
             state.groups[id]?.color = color
@@ -585,12 +568,10 @@ public final class TodoStore {
     }
 
     public func renameGroup(_ id: ID, to name: String) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        mutate { $0.groups[id]?.name = trimmed }
+        guard !name.isBlank else { return }
+        mutate(coalesce: "group-name-\(id)") { $0.groups[id]?.name = name.trimmed }
     }
 
-    /// Removes the group and keeps its lists, which move to the top level.
     public func ungroup(_ id: ID) {
         guard state.groups[id] != nil else { return }
         let base = nextSidebarPosition(group: nil)
@@ -599,12 +580,40 @@ public final class TodoStore {
                 state.lists[list.id]?.groupID = nil
                 state.lists[list.id]?.position = base + Double(offset)
             }
+            for list in state.archivedLists where list.groupID == id { state.lists[list.id]?.groupID = nil }
             state.groups[id] = nil
         }
     }
 
-    /// Expanding a group is view state, not an edit, so it stays out of undo.
     public func setGroupExpanded(_ id: ID, _ expanded: Bool) {
         mutate(recordUndo: false) { $0.groups[id]?.isExpanded = expanded }
+    }
+
+    public func archiveList(_ id: ID) {
+        guard let list = state.lists[id], !list.isInbox, !list.isArchived else { return }
+        let timestamp = now()
+        mutate { $0.lists[id]?.archivedAt = timestamp }
+    }
+
+    public func restoreList(_ id: ID) {
+        guard let list = state.lists[id], list.isArchived else { return }
+        let groupGone = list.groupID.map { state.groups[$0] == nil } ?? false
+        let position = groupGone ? nextSidebarPosition(group: nil) : list.position
+        mutate { state in
+            state.lists[id]?.archivedAt = nil
+            if groupGone { state.lists[id]?.groupID = nil }
+            state.lists[id]?.position = position
+        }
+    }
+
+    @discardableResult
+    public func keepRecap(_ content: String) -> ID {
+        let kept = KeptRecap(keptAt: now(), content: content)
+        mutate { $0.keptRecaps[kept.id] = kept }
+        return kept.id
+    }
+
+    public func deleteKeptRecap(_ id: ID) {
+        mutate { $0.keptRecaps[id] = nil }
     }
 }

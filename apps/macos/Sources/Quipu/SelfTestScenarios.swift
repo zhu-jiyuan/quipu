@@ -1,0 +1,773 @@
+#if DEBUG
+import AppKit
+import PDFKit
+import SwiftUI
+import TodoCore
+
+private func reply(_ answer: [String: Any]) -> Data {
+    let text = String(data: try! JSONSerialization.data(withJSONObject: answer), encoding: .utf8)!
+    return try! JSONSerialization.data(withJSONObject: ["output": [["type": "message", "content": [["type": "output_text", "text": text]]]]])
+}
+
+extension SelfTest {
+    func addingTasks() async {
+        await ui.click("add-task-field")
+        await ui.type("Buy milk")
+        await ui.pressReturn()
+        let milk = task(titled: "Buy milk")
+        check("typed task is created", milk != nil)
+        check("task added in My Day joins My Day", milk?.committedDay == store.today)
+        check("add field clears after submit", ui.text("add-task-field")?.isEmpty ?? false)
+
+        check("plain text shows no date chips", !ui.exists("add-task-chips"))
+        await ui.type("周五下午3点交报告 #work")
+        check("a recognised date shows as a chip while typing", ui.exists("add-task-chips"))
+        await ui.pressReturn()
+        let report = task(titled: "交报告")
+        check("Chinese date is parsed from the title", report?.reminderAt != nil && report?.dueDay != nil)
+        check("#tag becomes a category", report?.categories == ["work"])
+
+        await ui.type("Read Friday notes")
+        check("a recognised day shows as a chip", ui.exists("chip-day"))
+        await ui.snapshot("01a-chips")
+        await ui.click("chip-day")
+        check("the chip's ✕ takes the date back", !ui.exists("add-task-chips"))
+        await ui.click("add-task-field")
+        await ui.pressReturn()
+        let notes = task(titled: "Read Friday notes")
+        check("a date taken back stays in the title", notes != nil && notes?.dueDay == nil)
+        if let notes { store.deleteTasks([notes.id]) }
+
+        await ui.type("Water plants every 3 days")
+        await ui.pressReturn()
+        check("recurrence is parsed from the title", task(titled: "Water plants")?.recurrence == Recurrence(unit: .day, interval: 3))
+        await ui.snapshot("01-my-day")
+    }
+
+    func deletingWithUndo() async {
+        await ui.click("add-task-field")
+        await ui.type("Throwaway")
+        await ui.pressReturn()
+        guard let id = task(titled: "Throwaway")?.id else { return check("task to delete exists", false) }
+        model.deleteTasks([id])
+        await ui.pause(0.4)
+        check("deleting shows a toast", ui.exists("toast"))
+        await ui.snapshot("11-toast")
+        await ui.click("toast-undo")
+        check("the toast's Undo brings the task back", store.state.tasks[id] != nil)
+        await ui.pause(0.4)
+        check("the toast goes away after Undo", !ui.exists("toast"))
+        model.deleteTasks([id])
+        await ui.pause(0.4)
+        await ui.click("add-task-field")
+        await ui.type("Another")
+        await ui.pressReturn()
+        await ui.pause(0.4)
+        check("a later change takes the toast away", !ui.exists("toast"))
+    }
+
+    func draftingWithAI() async {
+        await ui.click("sidebar-myDay")
+        var sent: [URLRequest] = []
+        var failNext = false
+        let tomorrow = store.today.adding(days: 1, calendar: store.calendar).description
+        let reading = reply(["summary": "", "tasks": [
+            ["title": "去超市买东西", "due": tomorrow, "remind": NSNull(), "repeat": NSNull(), "list": NSNull(),
+             "steps": ["牛奶", "鸡蛋"], "important": false, "tags": [], "note": ""],
+            ["title": "和设计组开会", "due": tomorrow, "remind": tomorrow + "T15:00", "repeat": NSNull(), "list": "Work",
+             "steps": [], "important": false, "tags": [], "note": ""],
+            ["title": "交水电费", "due": NSNull(), "remind": NSNull(), "repeat": ["unit": "month", "interval": 1, "weekdays": []],
+             "list": NSNull(), "steps": [], "important": true, "tags": [], "note": ""],
+        ]])
+        let merged = reply(["summary": "合成了一个任务", "tasks": [
+            ["title": "明天的安排", "due": tomorrow, "remind": NSNull(), "repeat": NSNull(), "list": NSNull(),
+             "steps": ["买牛奶", "开会"], "important": false, "tags": [], "note": ""],
+        ]])
+        let catalog = try! JSONSerialization.data(withJSONObject: ["data": [
+            ["id": "gpt-4o-mini", "created": 1], ["id": "gpt-6-luna", "created": 3], ["id": "gpt-6-luna-2026-09-22", "created": 3],
+            ["id": "gpt-realtime", "created": 4], ["id": "o3", "created": 2], ["id": "text-embedding-3-small", "created": 2],
+            ["id": "whisper-1", "created": 2], ["id": "gpt-image-2", "created": 5],
+        ]])
+        let refusal = try! JSONSerialization.data(withJSONObject: ["error": [
+            "message": "Unsupported parameter: 'reasoning.effort' is not supported with this model.",
+            "param": "reasoning.effort", "code": "unsupported_parameter",
+        ]])
+        let busy = try! JSONSerialization.data(withJSONObject: ["error": ["message": "The server is busy."]])
+        func input(_ request: URLRequest) -> [[String: String]] {
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            return body?["input"] as? [[String: String]] ?? []
+        }
+        model.drafter.transport = { request in
+            let body = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let answer: (Data, Int)
+            if request.url?.lastPathComponent == "models" {
+                answer = (catalog, 200)
+            } else {
+                sent.append(request)
+                let messages = input(request)
+                if body.contains("gpt-4o-mini") && body.contains("reasoning") {
+                    answer = (refusal, 400)
+                } else if failNext {
+                    failNext = false
+                    answer = (busy, 503)
+                } else if messages.count == 3, messages[2]["content"] == L("Make it one task") {
+                    try await Task.sleep(for: .milliseconds(300))
+                    answer = (merged, 200)
+                } else if messages.count == 3 {
+                    var drafts = try JSONSerialization.jsonObject(with: Data(messages[1]["content"]!.utf8)) as! [String: Any]
+                    var tasks = drafts["tasks"] as! [[String: Any]]
+                    tasks[0]["steps"] = (tasks[0]["steps"] as! [String]) + ["打印清单"]
+                    drafts["tasks"] = tasks
+                    drafts["summary"] = "加了一步"
+                    answer = (reply(drafts), 200)
+                } else {
+                    try await Task.sleep(for: .milliseconds(300))
+                    answer = (reading, 200)
+                }
+            }
+            return (answer.0, HTTPURLResponse(url: request.url!, statusCode: answer.1, httpVersion: nil, headerFields: nil)!)
+        }
+        await ui.click("add-task-field")
+        await ui.type("明天去超市买牛奶和鸡蛋，周五下午3点和设计组开会，每月交水电费")
+        check("without a key there is no AI button", !ui.exists("add-task-ai"))
+        store.settings.openAIKey = "test-key"
+        await ui.pause()
+        check("with a key the AI button shows", ui.exists("add-task-ai"))
+        check("the default model is used until another is chosen", model.drafter.model == OpenAIDrafter.defaultModel)
+        let listed = try? await model.drafter.models()
+        check("the model list keeps text models, newest first", listed == ["gpt-6-luna", "o3", "gpt-4o-mini"])
+        store.settings.openAIModel = "gpt-4o-mini"
+        await ui.pressReturn([.command])
+        check("⌘↩ asks AI and shows the card", ui.exists("task-drafts"))
+        check("the card holds a place for the drafts while AI reads", ui.exists("task-drafts-cancel"))
+        await ui.pause(0.6)
+        let bodies = sent.map { $0.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "" }
+        check("the request carries the text, the key and the chosen model",
+              bodies.last?.contains("交水电费") == true && bodies.last?.contains("gpt-4o-mini") == true
+                  && sent.last?.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
+        check("a model that does not reason is asked again without the setting",
+              bodies.count == 2 && bodies[0].contains("reasoning") && !bodies[1].contains("reasoning"))
+        check("the card lists every draft", ui.exists("draft-remove-2"))
+        await ui.snapshot("12-ai-drafts")
+
+        await ui.click("draft-title-0")
+        ui.selectAll()
+        await ui.type("去超市")
+        check("a draft's title is edited in place", ui.text("draft-title-0") == "去超市")
+        await ui.click("draft-step-0-1")
+        await ui.pressReturn()
+        check("Return in a step starts the next one", ui.exists("draft-step-0-2") && ui.text("draft-step-0-2")?.isEmpty == true)
+        await ui.type("黄油")
+        check("the new step takes the typing", ui.text("draft-step-0-2") == "黄油")
+        await ui.pressReturn()
+        await ui.pressReturn()
+        await ui.pause(0.3)
+        check("Return in an empty step ends the steps", !ui.exists("draft-step-0-3") && ui.text("draft-step-0-2") == "黄油")
+        await ui.click("draft-remove-2")
+        await ui.pause(0.3)
+        check("a draft can be dropped", !ui.exists("draft-remove-2"))
+
+        let asked = sent.count
+        await ui.click("draft-suggestion-0")
+        await ui.pause(0.6)
+        let change = sent.last.map(input) ?? []
+        check("a suggestion asks AI for that change",
+              sent.count > asked && change.count == 3 && change[2]["content"] == L("Make it one task"))
+        check("the drafts go with the change as edited",
+              change.count == 3 && change[1]["content"]?.contains("黄油") == true && change[1]["content"]?.contains("交水电费") == false)
+        check("AI's change shows what it did", ui.text("task-drafts-summary") == "合成了一个任务" && ui.exists("draft-new-0"))
+        await ui.snapshot("12b-ai-change")
+        await ui.click("task-drafts-undo")
+        check("the change can be taken back, with the edits made before it",
+              ui.exists("draft-remove-1") && ui.text("draft-title-0") == "去超市" && ui.text("draft-step-0-2") == "黄油")
+        await ui.click("draft-suggestion-0")
+        await ui.pressEscape()
+        await ui.pause(0.6)
+        check("Escape stops a change and keeps the drafts", ui.exists("draft-remove-1") && !ui.exists("task-drafts-summary"))
+
+        failNext = true
+        await ui.click("draft-change")
+        await ui.type("再加一步：打印清单")
+        await ui.pressReturn()
+        await ui.pause(0.3)
+        check("a failed request says so and keeps the drafts", ui.exists("task-drafts-retry") && ui.exists("draft-remove-1"))
+        await ui.click("task-drafts-retry")
+        await ui.pause(0.3)
+        check("Try again sends the change again", ui.text("task-drafts-summary") == "加了一步")
+        check("the step AI added is there", ui.text("draft-step-0-3") == "打印清单")
+        check("a change that went through leaves the box empty", ui.text("draft-change")?.isEmpty == true)
+
+        await ui.click("add-task-field")
+        await ui.type("，还有")
+        check("changing the text keeps the card and says the drafts are older", ui.exists("task-drafts") && ui.exists("task-drafts-stale"))
+
+        let before = store.state.tasks.count
+        await ui.click("task-drafts-add")
+        let shop = task(titled: "去超市")
+        let meeting = task(titled: "和设计组开会")
+        check("adding creates what is left, as edited", store.state.tasks.count == before + 2 && shop != nil && meeting != nil)
+        check("drafts keep their steps, time and list",
+              shop.map { store.state.steps(of: $0.id).map(\.title) } == ["牛奶", "鸡蛋", "黄油", "打印清单"] && meeting?.reminderAt != nil
+                  && meeting.map { store.state.lists[$0.listID]?.title } == "Work")
+        check("drafts added in My Day join it", shop?.committedDay == store.today)
+        await ui.pause(0.3)
+        check("the card closes, the field empties and a toast offers Undo",
+              !ui.exists("task-drafts") && (ui.text("add-task-field")?.isEmpty ?? false) && ui.exists("toast"))
+        ui.window.makeFirstResponder(nil)
+        await ui.pause()
+        await ui.menuKey("z")
+        check("one undo takes every draft back", store.state.tasks.count == before)
+
+        await ui.click("add-task-field")
+        await ui.type("再来一次")
+        await ui.click("add-task-ai")
+        await ui.pressEscape()
+        await ui.pause(0.6)
+        check("Escape while the text is read closes the card", !ui.exists("task-drafts"))
+        await ui.click("add-task-ai")
+        await ui.pause(0.6)
+        await ui.click("add-task-field")
+        await ui.pressEscape()
+        await ui.pause(0.3)
+        check("Escape closes the card", !ui.exists("task-drafts"))
+        ui.selectAll()
+        (ui.window.firstResponder as? NSTextView)?.deleteBackward(nil)
+        await ui.pause()
+    }
+
+    func recap() async {
+        let today = store.today
+        func total(_ period: RecapPeriod) -> String {
+            "\(model.queries.recap(from: period.start(today: today, calendar: store.calendar), through: today).tasks.count)"
+        }
+        guard let notable = store.addTask(title: "Move house", to: .myDay) else { return check("a task to recap", false) }
+        _ = store.addStep(title: "Pack boxes", task: notable)
+        store.setNote("37 boxes, I counted", task: notable)
+        store.toggleCompleted([notable])
+
+        var asked: [String] = []
+        let voices = Dictionary(uniqueKeysWithValues: RecapPrompt.Tone.allCases.map { tone -> (String, Any) in
+            (tone.rawValue, ["titles": ["\(tone.rawValue) A", "\(tone.rawValue) B"], "comments": ["\(tone.rawValue) note"], "captions": ["\(tone.rawValue) caption"]])
+        })
+        let envelope = reply(["voices": voices, "picks": [["n": 1, "reason": "37 boxes"]], "keywords": ["moving"]])
+        model.drafter.transport = { request in
+            asked.append(request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "")
+            return (envelope, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        store.settings.openAIKey = "test-key"
+
+        await ui.click("sidebar-recap")
+        await ui.pause(0.5)
+        guard let sheet = ui.window.attachedSheet else { return check("回忆 opens as a sheet", false) }
+        check("回忆 opens on what is kept, with nothing kept yet", ui.exists("memories-sheet") && !ui.exists("recap-sheet"))
+        await ui.click("memories-make", in: sheet)
+        await ui.pause(0.5)
+        check("making a receipt opens on this week", ui.exists("recap-sheet") && ui.text("recap-total") == total(.week))
+        await ui.pause(1.5)
+        check("its words are asked for with every task in full, steps and notes too",
+              asked.count == 1 && asked[0].contains("\"name\":\"recap\"") && asked[0].contains("37 boxes, I counted") && asked[0].contains("Pack boxes"))
+        check("the title and note are the ones written for the period", ui.text("recap-title") == "proud A" && ui.text("recap-comment") == "proud note")
+        await ui.click("recap-tone-wry", in: sheet)
+        check("another tone changes the words without asking again", ui.text("recap-title") == "wry A" && ui.text("recap-comment") == "wry note" && asked.count == 1)
+        await ui.click("recap-again", in: sheet)
+        check("Another gives the next title", ui.text("recap-title") == "wry B")
+        await ui.click("recap-today", in: sheet)
+        await ui.pause(0.4)
+        check("Today counts what was done today", ui.text("recap-total") == total(.today) && asked.count == 2)
+        await ui.click("recap-year", in: sheet)
+        await ui.pause(0.4)
+        check("This year counts the whole year", ui.text("recap-total") == total(.year))
+        await ui.click("recap-week", in: sheet)
+        await ui.pause(0.4)
+        check("going back to a period asks nothing again", asked.count == 3)
+        await ui.pause(3)
+        await ui.snapshot("13-recap", of: sheet)
+
+        let count = store.state.tasks.count
+        let ids = store.addTasks((1...90).map { TaskDraft(title: "Done thing \($0)") }, to: .myDay)
+        store.toggleCompleted(ids)
+        let year = model.queries.recap(from: RecapPeriod.year.start(today: today, calendar: store.calendar), through: today)
+        let content = RecapContent(store: store, today: today, recap: year, period: .year, writing: nil, tone: .proud, variant: 0)
+        let data = ReceiptPrinter.pdf(content, journal: .standard, paper: CGSize(width: 595, height: 842))
+        try? data.write(to: output.appendingPathComponent("13-recap.pdf"))
+        check("the printed receipt lists everything, over as many pages as it takes", (PDFDocument(data: data)?.pageCount ?? 0) >= 4)
+        let picture = PosterView.picture(of: content, journal: .standard)
+        check("the picture to share is 1080 × 1440", picture?.width == 1080 && picture?.height == 1440)
+        if let picture { try? NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("13-recap-picture.png")) }
+        store.undo()
+        store.undo()
+        check("the receipt's test tasks are gone again", store.state.tasks.count == count)
+
+        await ui.click("recap-keep", in: sheet)
+        await ui.pause(0.5)
+        let kept = store.state.keptRecaps.values.first
+        let keptTitle = kept.flatMap { try? JSONDecoder().decode(RecapContent.self, from: Data($0.content.utf8)) }?.title
+        check("收进回忆 keeps the receipt and goes back to 回忆", store.state.keptRecaps.count == 1 && ui.exists("memories-sheet"))
+        check("the kept receipt has its card, as it was printed", keptTitle == "wry A" && ui.exists("memory-wry A"))
+        await ui.snapshot("13-memories", of: sheet)
+        await ui.click("memories-close", in: sheet)
+        await ui.pause(0.4)
+        check("Close puts 回忆 away", ui.window.attachedSheet == nil)
+    }
+
+    func memories() async {
+        let trip = store.createList(title: "Trip")
+        store.addTask(title: "Book tickets", to: .list(trip))
+        store.addTask(title: "Pack bags", to: .list(trip))
+        await ui.pause()
+        check("a list's right click offers putting it away", ui.contextMenu("sidebar-list-Trip").contains(L("Put away in Memories")))
+        model.open(.list(trip))
+        await ui.pause()
+        check("an unfinished list offers no putting away", !ui.exists("put-away"))
+        store.toggleCompleted(store.state.tasks(inList: trip).map(\.id))
+        await ui.pause(0.3)
+        check("a finished list offers putting it away in its header", ui.exists("put-away"))
+        await ui.click("put-away")
+        await ui.pause(0.4)
+        check("the list leaves the sidebar and the ui.window goes back to My Day",
+              !ui.exists("sidebar-list-Trip") && model.selection == .myDay && store.state.lists[trip]?.isArchived == true)
+        check("a note says where it went, with Undo", ui.exists("toast") && model.toast?.message.contains("Trip") == true)
+
+        model.search = "tickets"
+        await ui.pause(0.4)
+        check("search still finds it, under In Memories", ui.exists("section-\(L("In Memories"))") && ui.exists("memory-hit-Book tickets"))
+        await ui.click("memory-hit-Book tickets")
+        await ui.pause(0.6)
+        guard let sheet = ui.window.attachedSheet else { return check("回忆 opens on the list", false) }
+        check("回忆 opens on that list, read-only with a way back", ui.exists("memories-sheet") && ui.exists("memory-Trip") && ui.exists("memory-restore"))
+        await ui.snapshot("14-memories-list", of: sheet)
+        await ui.click("memory-restore", in: sheet)
+        await ui.pause(0.9)
+        check("putting it back takes it out of 回忆", store.state.lists[trip]?.isArchived == false && !ui.exists("memory-restore"))
+        await ui.click("memories-close", in: sheet)
+        await ui.pause(0.4)
+        model.search = ""
+        await ui.pause(0.3)
+        check("the list is in the sidebar again", ui.exists("sidebar-list-Trip"))
+    }
+
+    func completingAndStarring() async {
+        store.addTask(title: "Buy milk", to: .myDay)
+        await ui.pause(0.6)
+        await ui.click("complete-Buy milk")
+        check("a ticked task waits a moment before it moves", task(titled: "Buy milk")?.isCompleted == false)
+        await ui.pause(0.6)
+        check("clicking the circle completes the task", task(titled: "Buy milk")?.isCompleted == true)
+        check("clicking the circle does not select the row", model.selectedTasks.isEmpty)
+        await ui.click("complete-Buy milk")
+        check("clicking again reopens it", task(titled: "Buy milk")?.isCompleted == false)
+        await ui.click("complete-Buy milk")
+        await ui.click("complete-Buy milk")
+        await ui.pause(0.6)
+        check("a second click during the moment takes the tick back", task(titled: "Buy milk")?.isCompleted == false)
+        await ui.click("star-Buy milk")
+        check("clicking the star marks it important", task(titled: "Buy milk")?.isImportant == true)
+
+        let reading = store.createList(title: "Reading")
+        model.open(.list(reading))
+        store.addTask(title: "Read a novel", to: .list(reading))
+        await ui.pause(0.6)
+        await ui.click("complete-Read a novel")
+        await ui.pause(1.0)
+        check("completed section appears", ui.exists("section-\(L("Completed"))"))
+        await ui.click("section-\(L("Completed"))")
+        await ui.pause(0.4)
+        check("completed section collapses", !ui.exists("task-title-Read a novel"))
+        await ui.click("section-\(L("Completed"))")
+        await ui.pause(0.4)
+        check("completed section expands", ui.exists("task-title-Read a novel"))
+    }
+
+    func detailPane() async {
+        store.addTask(title: "Buy milk", to: .myDay)
+        await ui.pause(0.6)
+        await ui.click("task-title-Buy milk")
+        check("clicking a row opens the detail pane", ui.exists("detail-pane"))
+        guard let id = task(titled: "Buy milk")?.id else { return }
+
+        await ui.click("add-step-field")
+        await ui.type("Oat milk")
+        await ui.pressReturn()
+        await ui.type("Whole milk")
+        await ui.pressReturn()
+        check("Return adds a step and keeps focus for the next", store.state.steps(of: id).map(\.title) == ["Oat milk", "Whole milk"])
+
+        await ui.click("step-complete-Oat milk")
+        check("step can be completed", store.state.steps(of: id).first?.isCompleted == true)
+
+        await ui.click("detail-note")
+        await ui.type("From the corner shop")
+        check("note saves while typing", store.state.tasks[id]?.note == "From the corner shop")
+
+        await ui.click("detail-myday-remove")
+        check("detail pane removes from My Day", store.state.tasks[id]?.committedDay == nil)
+        store.toggleMyDay([id])
+        model.selectedTasks = [id]
+        await ui.pause()
+
+        store.setDueDay(store.today, tasks: [id])
+        store.setRecurrence(.weekly, task: id)
+        await ui.pause()
+        check("due date shows in the pane", ui.text("detail-due") != nil || ui.exists("detail-due"))
+        await ui.snapshot("02-detail")
+
+        await ui.click("detail-title")
+        ui.selectAll()
+        await ui.type("Buy oat milk")
+        await ui.pressReturn()
+        check("title edit commits on Return", store.state.tasks[id]?.title == "Buy oat milk")
+
+        await ui.click("detail-hide")
+        check("hide button closes the detail pane", !ui.exists("detail-pane"))
+    }
+
+    func navigation() async {
+        await ui.click("sidebar-planned")
+        check("sidebar selects Planned", model.selection == .planned && ui.text("pane-title") == L("Planned"))
+        check("Planned shows a Today section", ui.exists("section-\(L("Today"))"))
+        await ui.snapshot("03-planned")
+
+        await ui.click("sidebar-all")
+        check("sidebar selects All", model.selection == .all)
+        await ui.snapshot("04-all")
+
+        await ui.click("sidebar-important")
+        check("sidebar selects Important", model.selection == .important)
+        await ui.click("add-task-field")
+        await ui.type("Starred from here")
+        await ui.pressReturn()
+        check("task added in Important is starred", task(titled: "Starred from here")?.isImportant == true)
+        await ui.snapshot("05-important")
+    }
+
+    func undoAndRedo() async {
+        await ui.click("add-task-field")
+        await ui.type("Undo me")
+        await ui.pressReturn()
+        let count = store.state.tasks.count
+        ui.window.makeFirstResponder(nil)
+        await ui.pause()
+        await ui.menuKey("z")
+        check("⌘Z undoes the last add", store.state.tasks.count == count - 1)
+        await ui.menuKey("z", [.command, .shift])
+        check("⌘⇧Z redoes it", store.state.tasks.count == count)
+    }
+
+    func newList() async {
+        let next = store.nextSticker
+        await ui.click("new-list")
+        await ui.pause(0.4)
+        check("the blank sticker opens a row to name the list", ui.exists("new-list-name"))
+        await ui.click("new-list-sticker")
+        await ui.pause(0.4)
+        if let picker = ui.popover {
+            let shape = Sticker.Shape.allCases.first { $0 != next.shape }!
+            await ui.click("look-shape-\(shape.rawValue)", in: picker)
+            await ui.click("new-list-name")
+            await ui.pause(0.4)
+            check("picking a sticker keeps the row and its focus", ui.exists("new-list-name") && ui.window.firstResponder is NSTextView)
+        } else {
+            check("a click on the row's sticker opens the stickers to pick from", false)
+        }
+        await ui.type("Reading")
+        await ui.snapshot("06a-new-list")
+        await ui.pressReturn()
+        await ui.pause(0.3)
+        let reading = list(titled: "Reading")?.id
+        check("Return makes the list with the typed name", reading != nil)
+        check("with the sticker picked", reading.flatMap { store.state.lists[$0]?.sticker.shape } != next.shape)
+        check("and opens it", reading.map { model.selection == .list($0) } ?? false)
+        check("and the row is gone", !ui.exists("new-list-name"))
+        await ui.type("Read a novel")
+        await ui.pressReturn()
+        check("and its add field takes the first task", task(titled: "Read a novel")?.listID == reading)
+
+        await ui.click("new-list")
+        await ui.pause(0.4)
+        await ui.type("Dropped")
+        await ui.pressEscape()
+        await ui.pause(0.3)
+        check("Escape drops it", !store.state.lists.values.contains { $0.title == "Dropped" } && !ui.exists("new-list-name"))
+
+        await ui.click("new-list")
+        await ui.pause(0.4)
+        await ui.type("Errands")
+        await ui.click("sidebar-list-Work")
+        await ui.pause(0.3)
+        let work = list(titled: "Work")?.id
+        check("a click elsewhere makes it too", store.state.lists.values.contains { $0.title == "Errands" } && !ui.exists("new-list-name"))
+        check("and leaves open what was clicked", work.map { model.selection == .list($0) } ?? false)
+
+        let later = store.createGroup(name: "Later")
+        await ui.pause(0.4)
+        await ui.click("group-empty-Later")
+        await ui.pause(0.4)
+        check("an empty group's blank sticker opens a row in the group", model.drafting == .list(group: later) && ui.exists("new-list-name"))
+        await ui.type("Poems")
+        await ui.pressReturn()
+        await ui.pause(0.3)
+        check("and the list is made in it", list(titled: "Poems")?.groupID == later)
+    }
+
+    func groupRows() async {
+        await ui.menuKey("l", [.command, .shift])
+        await ui.pause(0.4)
+        check("New group opens a row to name it", ui.exists("new-group-name"))
+        await ui.type("Hobbies")
+        await ui.pressReturn()
+        await ui.pause(0.4)
+        let made = store.state.groups.values.first { $0.name == "Hobbies" }
+        check("Return makes the group, a plain folder", made?.icon == .folder)
+        check("an empty group shows only its blank sticker, to make or drag lists to", ui.exists("group-empty-Hobbies"))
+        check("a new group goes first among the groups", store.state.sortedGroups.first?.id == made?.id)
+        await ui.snapshot("06f-empty-group")
+        guard let group = made?.id else { return }
+
+        model.edit(.group(group))
+        await ui.pause(0.4)
+        guard let card = ui.popover else { return check("Edit… opens the group's card", false) }
+        await ui.click("look-icon-leaf", in: card)
+        await ui.click("look-colour-sage", in: card)
+        await ui.snapshot("06c-group-card", of: card)
+        await ui.click("look-done", in: card)
+        await ui.pause(0.4)
+        check("picks on the card stay after Done", store.state.groups[group].map { $0.icon == .leaf && $0.color == .sage } == true)
+        check("and Done closes the card", ui.popover == nil)
+
+        let poems = store.createList(title: "Poems", group: group)
+        store.addTask(title: "Read poems", to: .list(poems))
+        await ui.pause(0.4)
+        await ui.click("group-Hobbies")
+        await ui.pause(0.5)
+        check("a click anywhere on a group's row folds it", store.state.groups[group]?.isExpanded == false)
+        check("a folded group counts what is left in its lists", ui.text("group-left-Hobbies") == "1")
+        await ui.snapshot("06e-folded-group")
+        await ui.click("group-Hobbies")
+        await ui.pause(0.5)
+        check("and another click unfolds it", store.state.groups[group]?.isExpanded == true)
+    }
+
+    func listCard() async {
+        guard let home = list(titled: "Home")?.id else {
+            return check("the seeded list Home is there", false)
+        }
+        model.edit(.list(home))
+        await ui.pause(0.4)
+        guard let card = ui.popover else { return check("Edit… opens the list's card", false) }
+        let before = store.state.lists[home]?.sticker
+        await ui.click("look-shape-heart", in: card)
+        await ui.click("look-colour-pink", in: card)
+        check("a pick shows at once", store.state.lists[home]?.sticker == Sticker(.heart, .pink))
+        await ui.snapshot("06d-list-card", of: card)
+        await ui.click("look-revert", in: card)
+        await ui.pause(0.4)
+        check("Revert puts the list back as it was", store.state.lists[home]?.sticker == before)
+        check("and closes the card", ui.popover == nil)
+    }
+
+    func listDrag() async {
+        guard let work = list(titled: "Work")?.id, let home = list(titled: "Home")?.id, let launch = list(titled: "Launch plan")?.id,
+              let projects = store.state.groups.values.first(where: { $0.name == "Projects" })?.id
+        else { return check("the seeded lists and group are there", false) }
+
+        let before = await ui.drag(.list(home), onto: "sidebar-list-Work", offset: -8)
+        check("a list dropped on the top half of another goes before it", before && store.state.lists(inGroup: nil).map(\.id) == [home, work])
+        let out = await ui.drag(.list(launch), onto: "sidebar-list-Work", offset: 8)
+        check("on the bottom half it goes after it, out of its group", out && store.state.lists(inGroup: nil).map(\.id) == [home, work, launch])
+        let spot = await ui.drag(.list(work), onto: "group-empty-Projects")
+        check("a list dropped on an empty group's spot goes into it", spot && store.state.lists[work]?.groupID == projects)
+        let row = await ui.drag(.list(home), onto: "group-Projects")
+        check("a list dropped on a group's row goes in at its end", row && store.state.lists(inGroup: projects).map(\.id) == [work, home])
+
+        store.setGroupExpanded(projects, false)
+        await ui.pause(0.4)
+        let sprung = await ui.drag(.list(launch), onto: "group-Projects", hover: 0.9)
+        check("a folded group opens under a list that stays over it", store.state.groups[projects]?.isExpanded == true)
+        check("and takes it", sprung && store.state.lists[launch]?.groupID == projects)
+    }
+
+    func stackGroup() async {
+        guard let work = list(titled: "Work")?.id, let home = list(titled: "Home")?.id, let launch = list(titled: "Launch plan")?.id,
+              let projects = store.state.groups.values.first(where: { $0.name == "Projects" })?.id
+        else { return check("the seeded lists and group are there", false) }
+
+        let stacked = await ui.drag(.list(home), onto: "sidebar-list-Work")
+        await ui.pause(0.5)
+        let group = store.state.lists[work]?.groupID
+        check("a list dropped on the middle of another makes a group of the two",
+              stacked && group != nil && group != projects && store.state.lists[home]?.groupID == group)
+        check("the new group comes first among the groups, the list dropped on first in it",
+              store.state.sortedGroups.first?.id == group && group.map { store.state.lists(inGroup: $0).map(\.id) } == [work, home])
+        if let card = ui.popover {
+            await ui.snapshot("06g-stacked-group", of: card)
+            ui.selectAll(in: card)
+            await ui.type("Life", in: card)
+            await ui.click("look-done", in: card)
+            await ui.pause(0.4)
+            check("its card opens to name it", group.flatMap { store.state.groups[$0]?.name } == "Life")
+        } else {
+            check("its card opens to name it", false)
+        }
+
+        let joined = await ui.drag(.list(home), onto: "sidebar-list-Launch plan")
+        check("onto a list in a group it joins that group, after it", joined && store.state.lists(inGroup: projects).map(\.id) == [launch, home])
+        let groups = store.state.groups.count
+        let inbox = await ui.drag(.list(work), onto: "sidebar-list-Tasks")
+        check("onto the inbox it only moves, to just after it", inbox && store.state.lists[work]?.groupID == nil && store.state.groups.count == groups)
+    }
+
+    func taskDrop() async {
+        store.addTask(title: "Read a novel", to: .myDay)
+        await ui.pause(0.6)
+        let novel = task(titled: "Read a novel")?.id
+        let starred = await ui.drag("task-title-Read a novel", onto: "sidebar-important")
+        check("a task dropped on Important is starred", starred && novel.flatMap { store.state.tasks[$0]?.isImportant } == true)
+        let work = list(titled: "Work")?.id
+        let moved = await ui.drag("task-title-Read a novel", onto: "sidebar-list-Work")
+        check("a task dropped on a list moves there", moved && novel.flatMap { store.state.tasks[$0]?.listID } == work)
+    }
+
+    func rightClickMenus() async {
+        check("a list's right click offers moving it", ui.contextMenu("sidebar-list-Work").contains(L("Move list to...")))
+        check("a group's right click offers editing it", ui.contextMenu("group-Projects").contains(L("Edit…")))
+        check("a smart list's right click can hide it", ui.contextMenu("sidebar-important").contains(L("Hide from sidebar")))
+        if let search = ui.frame(of: "search-field") {
+            let blank = NSPoint(x: search.midX, y: 40)
+            check("the sidebar's blank space offers a new list and group", ui.contextMenu(at: blank).contains(L("New group")))
+        }
+        if let pane = ui.frame(of: "task-list") {
+            let below = NSPoint(x: pane.midX, y: ui.window.frame.height - (pane.maxY - 30))
+            check("the task list's blank space offers a new task", ui.contextMenu(at: below).contains(L("New task")))
+        }
+    }
+
+    func search() async {
+        store.addTask(title: "Read a novel", to: .all)
+        await ui.menuKey("f")
+        await ui.type("novel")
+        check("search finds across lists", ui.exists("task-title-Read a novel"))
+        await ui.snapshot("07-search")
+        model.search = ""
+        await ui.pause()
+        check("clearing search restores the list", ui.exists("pane-title"))
+    }
+
+    func suggestions() async {
+        await ui.click("sidebar-myDay")
+        check("no row selected on My Day", model.selectedTasks.isEmpty)
+        await ui.click("toggle-suggestions")
+        check("suggestions pane opens", ui.exists("suggestions-pane"))
+        await ui.snapshot("08-suggestions")
+        guard let suggestion = model.queries.suggestions().first?.tasks.first else {
+            check("demo data offers a suggestion", false)
+            return
+        }
+        await ui.click("suggest-add-\(suggestion.title)")
+        check("+ moves the suggestion into My Day", store.state.tasks[suggestion.id]?.committedDay == store.today)
+        await ui.click("toggle-suggestions")
+        check("suggestions pane closes", !ui.exists("suggestions-pane"))
+    }
+
+    func keyboard() async {
+        if let milk = store.addTask(title: "Buy oat milk", to: .myDay) {
+            store.setDueDay(store.today, tasks: [milk])
+            store.setRecurrence(.weekly, task: milk)
+        }
+        await ui.pause(0.6)
+        await ui.click("task-title-Buy oat milk")
+        guard let id = task(titled: "Buy oat milk")?.id else {
+            check("task to drive by keyboard exists", false)
+            return
+        }
+        let wasImportant = store.state.tasks[id]?.isImportant ?? false
+        await ui.menuKey("i", [.command, .shift])
+        check("⌘⇧I toggles importance", store.state.tasks[id]?.isImportant == !wasImportant)
+        await ui.menuKey("d")
+        check("⌘D toggles completion", store.state.tasks[id]?.isCompleted == true)
+        check("completing a repeating task spawns the next", store.state.tasks.values.contains {
+            $0.title == "Buy oat milk" && !$0.isCompleted && $0.id != id
+        })
+        await ui.menuKey("n")
+        await ui.type("From menu")
+        await ui.pressReturn()
+        check("⌘N focuses the add field", task(titled: "From menu") != nil)
+    }
+
+    func quickAddPanel() async {
+        quickAdd.show()
+        await ui.pause(0.5)
+        guard let panel = ui.quickAddPanel else { return check("quick add panel opens", false) }
+        await ui.type("Quick thought", in: panel)
+        await ui.pressReturn(in: panel)
+        check("Return files the task in the inbox", task(titled: "Quick thought")?.listID == store.state.inbox?.id)
+        check("and closes the panel", ui.quickAddPanel == nil)
+    }
+
+    func sidebarClearsSearch() async {
+        await ui.pause()
+        model.search = "milk"
+        await ui.pause()
+        await ui.click("sidebar-\(model.selection.smartKey ?? "myDay")")
+        check("clicking the current list ends a search", !model.isSearching)
+    }
+
+    func persistence() async {
+        let path = model.dataDirectory.appendingPathComponent("todo.sqlite").path
+        let onDisk = try? Database(path: path).load()
+        check("database on disk matches memory", onDisk == store.state)
+    }
+
+    func appearance() async {
+        let config = model.dataDirectory.appendingPathComponent("config")
+        let night = model.dataDirectory.appendingPathComponent("themes/Night")
+        try? """
+            background = #1e1e2e
+            foreground = #cdd6f4
+            selection-background = #313244
+            sticker-border = #45475a
+            paper = dot
+            paper-line-color = #45475a
+            stickers = true
+            """.write(to: night, atomically: true, encoding: .utf8)
+        try? "theme = Night\n".write(to: config, atomically: true, encoding: .utf8)
+        await ui.pause(1.8)
+        check("saving the config switches to a dark theme file", NSApp.appearance?.name == .darkAqua)
+        await ui.snapshot("09-theme-night")
+        try? "theme = Journal\n".write(to: config, atomically: true, encoding: .utf8)
+        await ui.pause(1.8)
+        check("and back to Journal", NSApp.appearance?.name == .aqua)
+        await ui.click("sidebar-all")
+        model.setMinified(true)
+        await ui.pause(0.8)
+        check("minified view hides the sidebar", !ui.exists("new-list"))
+        await ui.snapshot("10-minified")
+    }
+
+    func stickerGrid() async {
+        let config = model.dataDirectory.appendingPathComponent("config")
+        try? "theme = Sticker Grid\n".write(to: config, atomically: true, encoding: .utf8)
+        defer { try? "theme = Journal\n".write(to: config, atomically: true, encoding: .utf8) }
+        await ui.pause(1.8)
+        let tile = ui.frame(of: "sidebar-list-Work")
+        check("lists are stickers in slots, smart lists stamps", (tile?.height ?? 0) > 60 && ui.exists("sidebar-myDay") && ui.exists("new-list"))
+        await ui.snapshot("15-sticker-grid")
+
+        await ui.click("new-list")
+        await ui.pause(0.4)
+        check("the blank slot opens a row to name the list", ui.exists("new-list-name"))
+        await ui.type("Garden")
+        await ui.pressReturn()
+        await ui.pause(0.4)
+        let garden = list(titled: "Garden")?.id
+        check("and Return makes and opens it", garden.map { model.selection == .list($0) } ?? false)
+
+        let stacked = await ui.drag(.list(list(titled: "Home")?.id ?? ""), onto: "sidebar-list-Work")
+        await ui.pause(0.5)
+        let group = list(titled: "Work")?.groupID
+        check("a sticker dropped on another makes a group of the two", stacked && group != nil && list(titled: "Home")?.groupID == group)
+        if let card = ui.popover { await ui.click("look-done", in: card) }
+        await ui.pause(0.4)
+        await ui.snapshot("15b-sticker-grid-group")
+    }
+}
+#endif

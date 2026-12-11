@@ -6,8 +6,6 @@ pnpm = "12"
 # SwiftUI's macros ship with Xcode's toolchain, not the Command Line Tools.
 DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
 
-# Whole repository. Add each new platform's tasks to `depends` here.
-
 [tasks.build]
 description = "Build every app"
 depends = ["macos:build"]
@@ -24,8 +22,6 @@ depends = ["core:clean", "macos:clean"]
 description = "Run the REA reverse-engineering CLI: mise run rea -- <command>"
 run = "pnpm dlx rea-agents@6.8.0"
 
-# packages/core-swift
-
 [tasks."core:test"]
 description = "Run the Swift core's unit tests"
 dir = "packages/core-swift"
@@ -35,8 +31,6 @@ run = "swift test"
 description = "Remove the Swift core's build cache"
 dir = "packages/core-swift"
 run = "rm -rf .build"
-
-# apps/macos
 
 [tasks."macos:build"]
 description = "Build apps/macos/build/Quipu.app"

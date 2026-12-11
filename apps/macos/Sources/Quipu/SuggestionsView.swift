@@ -1,7 +1,6 @@
 import SwiftUI
 import TodoCore
 
-/// The My Day planning pane: tasks worth considering today, grouped by why they are suggested.
 struct SuggestionsView: View {
     @Bindable var model: AppModel
     @Environment(\.journal) private var journal
@@ -30,7 +29,6 @@ struct SuggestionsView: View {
                                 .font(journal.title(16))
                                 .foregroundStyle(journal.muted)
                                 .padding(.top, 10)
-                                .testID("suggestion-section-\(title)")
                         }
                         ForEach(section.tasks) { suggestionRow($0) }
                     }
@@ -48,7 +46,7 @@ struct SuggestionsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(task.title).lineLimit(2)
                 if let list = store.state.lists[task.listID] {
-                    Text(model.displayTitle(list)).font(journal.small).foregroundStyle(journal.muted)
+                    Text(list.displayTitle).font(journal.small).foregroundStyle(journal.muted)
                 }
             }
             Spacer(minLength: 4)

@@ -2,8 +2,6 @@ import AppKit
 import Observation
 import TodoCore
 
-/// Themes are plain files: `config` and `themes/` in the data directory, edited with any editor. Saving
-/// one restyles the window within a second; nothing in them can run code.
 @Observable
 final class ThemeStore {
     struct Entry: Identifiable {
@@ -25,7 +23,6 @@ final class ThemeStore {
     private(set) var journal = Journal.standard
     private(set) var entries: [Entry] = []
     private(set) var currentName = BuiltInTheme.journal.name
-    /// Lines skipped in the config and in the theme in use.
     private(set) var issues: [Issue] = []
 
     private var signature = ""
@@ -36,8 +33,6 @@ final class ThemeStore {
         themesURL = dataDirectory.appendingPathComponent("themes", isDirectory: true)
         try? FileManager.default.createDirectory(at: themesURL, withIntermediateDirectories: true)
         reload()
-        // Polling the few files is simpler than file events, and also catches editors that replace the
-        // file on save, and the system switching between light and dark.
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.reloadIfChanged() }
     }
 
@@ -79,20 +74,13 @@ final class ThemeStore {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             themeTexts.append((url.lastPathComponent, text, false))
         }
-        // A file named like a built-in theme takes its place, as a user theme does in Ghostty.
         let builtIns = BuiltInTheme.all.filter { builtIn in !themeTexts.contains { $0.name == builtIn.name } }
         themeTexts.insert(contentsOf: builtIns.map { ($0.name, $0.text, true) }, at: 0)
         entries = themeTexts.map { Entry(name: $0.name, theme: Theme.parse($0.text).0, isBuiltIn: $0.isBuiltIn) }
 
         let wanted = config.themeName(dark: Self.systemIsDark)
         let chosen = themeTexts.first { $0.name == wanted }
-        if chosen == nil {
-            let lines = configText.components(separatedBy: "\n")
-            let index = lines.lastIndex { $0.trimmingCharacters(in: .whitespaces).hasPrefix("theme") } ?? 0
-            found.append(Issue(file: "config", issue: ConfigIssue(
-                line: index + 1, text: lines.indices.contains(index) ? lines[index] : "", problem: .missingTheme
-            )))
-        }
+        if chosen == nil { found.append(Issue(file: "config", issue: AppearanceConfig.missingTheme(in: configText))) }
         let used = chosen ?? themeTexts[0]
         let (theme, themeIssues) = Theme.parse(used.text)
         found += themeIssues.map { Issue(file: used.name, issue: $0) }
@@ -100,16 +88,8 @@ final class ThemeStore {
         currentName = used.name
         issues = found
         journal = Journal(theme: theme, config: config)
-        applyAppearance()
+        NSApplication.shared.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
     }
-
-    /// Menus, scroll bars and pickers follow the theme's paper, not the system setting. The first load
-    /// runs before NSApp exists, so the window applies it again when it appears.
-    func applyAppearance() {
-        NSApp?.appearance = NSAppearance(named: journal.theme.isDark ? .darkAqua : .aqua)
-    }
-
-    // MARK: Changing it from the app
 
     func select(_ name: String) {
         let text = (try? String(contentsOf: configURL, encoding: .utf8)) ?? ""
@@ -117,7 +97,6 @@ final class ThemeStore {
         reload()
     }
 
-    /// Copies the theme in use into the folder under a free name and switches to the copy.
     func duplicateCurrent() {
         let text: String
         if let builtIn = BuiltInTheme.all.first(where: { $0.name == currentName }),

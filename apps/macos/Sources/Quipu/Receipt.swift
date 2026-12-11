@@ -3,9 +3,8 @@ import PDFKit
 import SwiftUI
 import TodoCore
 
-/// Everything a recap shows, as plain values, so it draws the same on screen, in the picture and on paper.
-struct RecapContent {
-    struct Item: Identifiable {
+struct RecapContent: Codable {
+    struct Item: Identifiable, Codable {
         let id: ID
         let title: String
         let important: Bool
@@ -14,20 +13,19 @@ struct RecapContent {
         let sticker: Sticker?
     }
 
-    struct ListLine: Identifiable {
+    struct ListLine: Identifiable, Codable {
         let id: ID
         let title: String
         let sticker: Sticker
         let count: Int
     }
 
-    /// One bar of the chart; no count is a day still to come.
-    struct Slot {
+    struct Slot: Codable {
         let count: Int?
         let label: String
     }
 
-    struct Fact {
+    struct Fact: Codable {
         let label: String
         let value: String
         let note: String
@@ -43,7 +41,17 @@ struct RecapContent {
     var caption = ""
     var lede = ""
     var total = 0
-    var previous: (label: String, count: Int)?
+    struct Previous: Codable {
+        let label: String
+        let count: Int
+    }
+
+    struct Row: Codable {
+        let label: String
+        let value: String
+    }
+
+    var previous: Previous?
     var picks: [Item] = []
     var more = 0
     var everything: [Item] = []
@@ -52,19 +60,18 @@ struct RecapContent {
     var peak = ""
     var slots: [Slot] = []
     var facts: [Fact] = []
-    var rows: [(String, String)] = []
+    var rows: [Row] = []
     var farewell = ""
     var printedAt = Date()
     var days = 1
 
-    init(model: AppModel, recap: Recap, period: RecapPeriod?, writing: RecapPrompt.Writing?, tone: RecapPrompt.Tone, variant: Int) {
-        let calendar = model.store.calendar
-        let state = model.store.state
-        let today = model.currentDay
-        let span = calendar.dateComponents([.day], from: recap.start.date(calendar: calendar), to: recap.end.date(calendar: calendar)).day! + 1
+    init(store: TodoStore, today: Day, recap: Recap, period: RecapPeriod?, writing: RecapPrompt.Writing?, tone: RecapPrompt.Tone, variant: Int) {
+        let calendar = store.calendar
+        let state = store.state
+        let span = recap.start.days(to: recap.end, calendar: calendar) + 1
         days = span
         total = recap.tasks.count
-        printedAt = model.store.now()
+        printedAt = store.now()
         let date = { (day: Day) in day.date(calendar: calendar, hour: 12) }
         let weekday = { (day: Day) in date(day).formatted(.dateTime.weekday(.abbreviated)) }
         let monthDay = { (day: Day) in date(day).formatted(.dateTime.month(.defaultDigits).day()) }
@@ -98,10 +105,9 @@ struct RecapContent {
             case .year: label = L("the same days last year")
             case nil: label = L("the days before")
             }
-            previous = (label, count)
+            previous = Previous(label: label, count: count)
         }
 
-        // The chart: hours for a day, days up to a month, months beyond; slots still to come stay empty.
         let hourNow = calendar.component(.hour, from: printedAt)
         var peakSlot = 0
         if days == 1 {
@@ -109,7 +115,7 @@ struct RecapContent {
             slots = recap.byHour.enumerated().map { hour, count in
                 Slot(count: recap.end == today && hour > hourNow ? nil : count, label: hour % 6 == 0 ? String(hour) : "")
             }
-            peakSlot = recap.byHour.indices.max { recap.byHour[$0] < recap.byHour[$1] } ?? 0
+            peakSlot = recap.busiestHour ?? 0
             peak = L("%d o'clock", peakSlot)
         } else if days <= 31 {
             chartTitle = L("Each day")
@@ -146,13 +152,11 @@ struct RecapContent {
             }
         }
 
-        // What each task brings up: its steps, how long it waited, a line from its note.
-        let waited = { (task: TodoTask) in
-            calendar.dateComponents([.day], from: calendar.startOfDay(for: task.createdAt), to: calendar.startOfDay(for: task.completedAt!)).day ?? 0
-        }
+        let waited = { (task: TodoTask) in task.waitedDays(calendar: calendar) ?? 0 }
+        let stepCount = Dictionary(grouping: state.steps.values, by: \.taskID).mapValues(\.count)
         let reason = { (task: TodoTask) -> String in
             var parts: [String] = []
-            let steps = state.steps(of: task.id).count
+            let steps = stepCount[task.id] ?? 0
             if steps >= 2 { parts.append(L("%d steps", steps)) }
             if waited(task) >= 7 { parts.append(L("Waited %d days", waited(task))) }
             if let line = task.note.split(separator: "\n").first?.trimmingCharacters(in: .whitespaces), !line.isEmpty, parts.count < 2 {
@@ -174,16 +178,15 @@ struct RecapContent {
         } else if let writing, !writing.picks.isEmpty {
             picks = writing.picks.prefix(6).compactMap { pick in state.tasks[pick.taskID].map { item($0, pick.reason) } }
         } else {
-            let ranked = recap.tasks.sorted {
-                ($0.isImportant ? 1 : 0, state.steps(of: $0.id).count, waited($0)) > ($1.isImportant ? 1 : 0, state.steps(of: $1.id).count, waited($1))
-            }
-            picks = ranked.prefix(6).map { item($0, reason($0)) }
+            let ranked = recap.tasks.map { (task: $0, rank: ($0.isImportant ? 1 : 0, stepCount[$0.id] ?? 0, waited($0))) }
+                .sorted { $0.rank > $1.rank }
+            picks = ranked.prefix(6).map { item($0.task, reason($0.task)) }
         }
         more = total - picks.count
         everything = recap.tasks.map { item($0, "") }
 
         lists = recap.lists.prefix(5).compactMap { count in
-            state.lists[count.listID].map { ListLine(id: $0.id, title: model.displayTitle($0), sticker: $0.sticker, count: count.count) }
+            state.lists[count.listID].map { ListLine(id: $0.id, title: $0.displayTitle, sticker: $0.sticker, count: count.count) }
         }
 
         if total > 0 {
@@ -203,10 +206,9 @@ struct RecapContent {
             if let earliest = recap.earliest { facts.append(Fact(label: L("Earliest"), value: DateText.time(earliest), note: earlyBird(earliest, true))) }
             if let latest = recap.latest { facts.append(Fact(label: L("Latest"), value: DateText.time(latest), note: earlyBird(latest, false))) }
         }
-        rows = [(L("Steps ticked"), String(recap.steps)), (L("Important"), String(recap.important))]
-        if days > 1 { rows.append((L("Days with something done"), "\(recap.activeDays)/\(days)")) }
+        rows = [Row(label: L("Steps ticked"), value: String(recap.steps)), Row(label: L("Important"), value: String(recap.important))]
+        if days > 1 { rows.append(Row(label: L("Days with something done"), value: "\(recap.activeDays)/\(days)")) }
 
-        // The words: written for this period when they could be, else said plainly from the figures.
         let voice = writing?.voices[tone]
         let pick = { (lines: [String]?) in lines.flatMap { $0.isEmpty ? nil : $0[variant % $0.count] } }
         let average = Double(total) / Double(days)
@@ -223,7 +225,6 @@ struct RecapContent {
         [.head, .title, .total, .picksHead] + picks.map(ReceiptPart.pick) + (more > 0 ? [.more] : []) + [.lists, .chart, .facts, .rows, .foot]
     }
 
-    /// On paper the whole list comes too.
     var printParts: [ReceiptPart] {
         var parts = [ReceiptPart.head, .title, .total, .picksHead] + picks.map(ReceiptPart.pick) + [.lists, .chart, .facts, .rows]
         if more > 0 { parts += [.fullHead] + everything.map(ReceiptPart.full) }
@@ -243,14 +244,12 @@ enum ReceiptPart: Identifiable {
     }
 }
 
-/// A receipt, or a stretch of one. Without `motion` it is drawn complete, for pictures and paper.
 struct ReceiptView: View {
     static let width: CGFloat = 340
     let content: RecapContent
     let parts: [ReceiptPart]
     var motion: ReceiptMotion?
     var tornTop = false
-    var tornBottom = true
     @Environment(\.journal) private var journal
 
     var body: some View {
@@ -263,8 +262,7 @@ struct ReceiptView: View {
         .padding(.top, tornTop ? 26 : 30)
         .padding(.bottom, 24)
         .frame(width: Self.width)
-        // The shadow goes on the paper alone: on the whole view, every letter would get one.
-        .background(TornPaper(top: tornTop, bottom: tornBottom).fill(journal.card).shadow(color: .black.opacity(0.14), radius: 6, y: 4))
+        .background(TornPaper(top: tornTop).fill(journal.card).shadow(color: .black.opacity(0.14), radius: 6, y: 4))
     }
 }
 
@@ -274,7 +272,6 @@ private struct ReceiptPartView: View {
     let motion: ReceiptMotion?
     @Environment(\.journal) private var journal
 
-    private var mono: Font { .system(size: 13, design: .monospaced) }
     private func small(_ weight: Font.Weight = .regular) -> Font { .system(size: 11.5, weight: weight, design: .monospaced) }
 
     var body: some View {
@@ -360,8 +357,8 @@ private struct ReceiptPartView: View {
         case .rows:
             VStack(spacing: 3) {
                 DashedRule().padding(.vertical, 12)
-                ForEach(content.rows, id: \.0) { row in
-                    HStack { Text(row.0); Spacer(); Text(row.1).monospacedDigit() }
+                ForEach(content.rows, id: \.label) { row in
+                    HStack { Text(row.label); Spacer(); Text(row.value).monospacedDigit() }
                 }
             }
         case .fullHead:
@@ -383,7 +380,6 @@ private struct ReceiptPartView: View {
     }
 }
 
-/// The title on its label, then the cashier's note typing itself out under it.
 private struct TitlePart: View {
     let content: RecapContent
     let motion: ReceiptMotion?
@@ -527,7 +523,6 @@ private struct ChartPart: View {
     }
 }
 
-/// A number that counts up as its progress animates.
 struct CountingText: View, Animatable {
     var progress: Double
     let total: Int
@@ -542,7 +537,6 @@ struct CountingText: View, Animatable {
     }
 }
 
-/// How a cheque writes an amount: 壹佰贰拾叁.
 func chineseCapital(_ number: Int) -> String {
     let digits = Array("零壹贰叁肆伍陆柒捌玖"), units = ["", "拾", "佰", "仟", "万", "拾", "佰", "仟"]
     let text = Array(String(number))
@@ -569,7 +563,7 @@ struct RubberStamp: View {
     var body: some View {
         GeometryReader { proxy in
             let size = proxy.size.width
-            let ring = usesChinese ? Array("QUIPU · 回忆专用章") : Array("QUIPU · RECAP")
+            let ring = Array(L("QUIPU · RECAP"))
             ZStack {
                 Circle().strokeBorder(lineWidth: size * 0.035)
                 Circle().strokeBorder(lineWidth: size * 0.01).padding(size * 0.065)
@@ -580,7 +574,7 @@ struct RubberStamp: View {
                         .rotationEffect(.degrees(-72 + 144 * Double(index) / Double(max(ring.count - 1, 1))))
                 }
                 Image(systemName: "star.fill").font(.system(size: size * 0.11)).offset(y: -size * 0.06)
-                Text(usesChinese ? "已完成" : "DONE").font(.system(size: size * 0.16, weight: .heavy)).offset(y: size * 0.13)
+                Text(L("DONE")).font(.system(size: size * 0.16, weight: .heavy)).offset(y: size * 0.13)
                 Text(String(format: "%04d.%02d.%02d", Calendar.current.component(.year, from: date), Calendar.current.component(.month, from: date), Calendar.current.component(.day, from: date)))
                     .font(.system(size: size * 0.068, design: .monospaced))
                     .offset(y: size * 0.27)
@@ -606,7 +600,6 @@ struct DashedRule: View {
     }
 }
 
-/// Bars that only look like a code: the same receipt always draws the same ones.
 private struct Barcode: View {
     let seed: String
     @Environment(\.journal) private var journal
@@ -627,10 +620,8 @@ private struct Barcode: View {
     }
 }
 
-/// Paper torn off a roll: teeth along the ends that were torn.
 struct TornPaper: Shape {
     let top: Bool
-    let bottom: Bool
 
     func path(in rect: CGRect) -> Path {
         let tooth: CGFloat = 12, depth: CGFloat = 6
@@ -646,27 +637,29 @@ struct TornPaper: Shape {
         } else {
             path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
         }
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - (bottom ? depth : 0)))
-        if bottom {
-            x = rect.maxX
-            while x > rect.minX {
-                path.addLine(to: CGPoint(x: max(x - tooth / 2, rect.minX), y: rect.maxY))
-                path.addLine(to: CGPoint(x: max(x - tooth, rect.minX), y: rect.maxY - depth))
-                x -= tooth
-            }
-        } else {
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - depth))
+        x = rect.maxX
+        while x > rect.minX {
+            path.addLine(to: CGPoint(x: max(x - tooth / 2, rect.minX), y: rect.maxY))
+            path.addLine(to: CGPoint(x: max(x - tooth, rect.minX), y: rect.maxY - depth))
+            x -= tooth
         }
         path.closeSubpath()
         return path
     }
 }
 
-/// The picture to share, 3 by 4: the count large on the accent colour, the receipt peeking in below.
 struct PosterView: View {
     static let size = CGSize(width: 360, height: 480)
+    static let scale: CGFloat = 3
     let content: RecapContent
     @Environment(\.journal) private var journal
+
+    @MainActor static func picture(of content: RecapContent, journal: Journal) -> CGImage? {
+        let renderer = ImageRenderer(content: PosterView(content: content).journal(journal))
+        renderer.scale = scale
+        return renderer.cgImage
+    }
 
     var body: some View {
         let ink = journal.onAccent
@@ -721,7 +714,6 @@ struct PosterView: View {
     }
 }
 
-/// The top of the receipt, as it shows in the picture.
 private struct ReceiptPeek: View {
     let content: RecapContent
     @Environment(\.journal) private var journal
@@ -755,8 +747,6 @@ private struct ReceiptPeek: View {
     }
 }
 
-/// Prints a receipt through a PDF: SwiftUI views do not print themselves, and the PDF's pages break
-/// only between parts, never through a line.
 @MainActor
 enum ReceiptPrinter {
     static let pageMargin: CGFloat = 48
@@ -781,7 +771,7 @@ enum ReceiptPrinter {
         var box = CGRect(origin: .zero, size: paper)
         guard let consumer = CGDataConsumer(data: data), let context = CGContext(consumer: consumer, mediaBox: &box, nil) else { return Data() }
         for (index, page) in pages.enumerated() {
-            let view = ReceiptView(content: content, parts: page, tornTop: index > 0, tornBottom: true)
+            let view = ReceiptView(content: content, parts: page, tornTop: index > 0)
                 .padding(.top, pageMargin)
                 .frame(width: paper.width, height: paper.height, alignment: .top)
                 .journal(journal)

@@ -1,11 +1,19 @@
 import Foundation
 
-/// Turning a longer text into tasks with a language model: what to tell it, the JSON shape to answer
-/// in, and how to read the answer back. Sending the request is the app's job.
+extension DateFormatter {
+    convenience init(pattern: String, calendar: Calendar) {
+        self.init()
+        locale = Locale(identifier: "en_US_POSIX")
+        self.calendar = calendar
+        timeZone = calendar.timeZone
+        dateFormat = pattern
+        isLenient = false
+    }
+}
+
 public struct DraftingPrompt {
     public var now: Date
     public var calendar: Calendar
-    /// Lists by the names the person sees them under.
     public var lists: [(name: String, id: ID)]
 
     public init(now: Date, calendar: Calendar, lists: [(name: String, id: ID)]) {
@@ -19,25 +27,17 @@ public struct DraftingPrompt {
         return lists.map(\.name).filter { seen.insert($0).inserted }
     }
 
-    private func formatter(_ pattern: String) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = pattern
-        formatter.isLenient = false
-        return formatter
-    }
+    private var moment: DateFormatter { DateFormatter(pattern: "yyyy-MM-dd'T'HH:mm", calendar: calendar) }
 
     public var instructions: String {
-        let now = { self.formatter($0).string(from: self.now) }
+        let now = { DateFormatter(pattern: $0, calendar: calendar).string(from: self.now) }
         let today = Day(self.now, calendar: calendar)
-        // Models miscount days, so the weeks ahead are spelled out for them to look up.
-        let weekStart = today.adding(days: -((today.weekday(calendar: calendar) - calendar.firstWeekday + 7) % 7), calendar: calendar)
+        let weekStart = today.startOfWeek(calendar: calendar)
+        let weekdayName = DateFormatter(pattern: "EEE", calendar: calendar)
         let weeks = ["This week", "Next week", "The week after"].enumerated().map { index, name in
             let days = (0..<7).map { offset -> String in
                 let day = weekStart.adding(days: index * 7 + offset, calendar: calendar)
-                let weekday = formatter("EEE").string(from: day.date(calendar: calendar, hour: 12))
+                let weekday = weekdayName.string(from: day.date(calendar: calendar, hour: 12))
                 return "\(weekday) \(day)" + (day == today ? " (today)" : "")
             }
             return "\(name): \(days.joined(separator: ", "))."
@@ -65,14 +65,12 @@ public struct DraftingPrompt {
             """
     }
 
-    /// A strict JSON Schema: every key required, nothing extra, so the answer always decodes.
     public var schema: [String: Any] {
         let repeatRule: [String: Any] = [
             "type": "object", "additionalProperties": false, "required": ["unit", "interval", "weekdays"],
             "properties": [
                 "unit": ["type": "string", "enum": ["day", "week", "month", "year"]],
                 "interval": ["type": "integer"],
-                // Names, not numbers: models miscount weekday numbers.
                 "weekdays": ["type": "array", "description": "Only for weekly",
                              "items": ["type": "string", "enum": Self.weekdayNames]],
             ],
@@ -98,13 +96,13 @@ public struct DraftingPrompt {
         ]
     }
 
-    /// Drafts written as an answer of the model's own, so it can be asked to change them.
     public func answer(_ drafts: [TaskDraft]) -> String {
+        let moment = moment
         let tasks = drafts.map { draft -> [String: Any] in
             [
                 "title": draft.title,
                 "due": draft.dueDay.map { $0.description as Any } ?? NSNull(),
-                "remind": draft.reminderAt.map { formatter("yyyy-MM-dd'T'HH:mm").string(from: $0) as Any } ?? NSNull(),
+                "remind": draft.reminderAt.map { moment.string(from: $0) as Any } ?? NSNull(),
                 "repeat": draft.recurrence.map { rule -> Any in
                     ["unit": rule.unit.rawValue, "interval": rule.interval,
                      "weekdays": rule.unit == .week ? rule.weekdays.sorted().map { Self.weekdayNames[$0 - 1] } : []]
@@ -124,7 +122,6 @@ public struct DraftingPrompt {
 
     public struct Reply: Equatable, Sendable {
         public var drafts: [TaskDraft]
-        /// What a change did, in the person's language. Empty for a first reading.
         public var summary: String
     }
 
@@ -155,30 +152,29 @@ public struct DraftingPrompt {
         let weekdays: [String]
     }
 
-    /// Reads the model's answer. Values that do not parse are dropped rather than guessed at.
     public func reply(fromJSON data: Data) throws -> Reply {
         let today = Day(now, calendar: calendar)
+        let (moment, day) = (moment, DateFormatter(pattern: "yyyy-MM-dd", calendar: calendar))
         let answer = try JSONDecoder().decode(Answer.self, from: data)
         let drafts = answer.tasks.compactMap { item -> TaskDraft? in
-            let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !title.isEmpty else { return nil }
-            let reminder = item.remind.flatMap { formatter("yyyy-MM-dd'T'HH:mm").date(from: $0) }
+            guard !item.title.isBlank else { return nil }
+            let reminder = item.remind.flatMap(moment.date)
             var draft = TaskDraft(
-                title: title,
-                dueDay: item.due.flatMap { formatter("yyyy-MM-dd").date(from: $0) }.map { Day($0, calendar: calendar) },
+                title: item.title.trimmed,
+                dueDay: item.due.flatMap(day.date).map { Day($0, calendar: calendar) },
                 reminderAt: reminder,
                 recurrence: item.repeats.flatMap(recurrence),
                 categories: item.tags.map { $0.hasPrefix("#") ? String($0.dropFirst()) : $0 }.filter { !$0.isEmpty },
-                steps: item.steps.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty },
+                steps: item.steps.map(\.trimmed).filter { !$0.isEmpty },
                 listID: lists.first { $0.name == item.list }?.id,
                 isImportant: item.important,
-                note: item.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                note: item.note.trimmed
             )
             if draft.dueDay == nil, let reminder { draft.dueDay = Day(reminder, calendar: calendar) }
             if draft.dueDay == nil, draft.recurrence != nil { draft.dueDay = today }
             return draft
         }
-        return Reply(drafts: drafts, summary: answer.summary.trimmingCharacters(in: .whitespacesAndNewlines))
+        return Reply(drafts: drafts, summary: answer.summary.trimmed)
     }
 
     private func recurrence(_ rule: Rule) -> Recurrence? {

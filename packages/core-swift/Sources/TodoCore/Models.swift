@@ -4,8 +4,11 @@ public typealias ID = String
 
 public func newID() -> ID { UUID().uuidString.lowercased() }
 
-/// A calendar day with no time or zone attached ("2026-11-02"), so due dates and
-/// My Day membership do not shift when the machine changes time zone.
+extension String {
+    public var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
+    public var isBlank: Bool { trimmed.isEmpty }
+}
+
 public struct Day: Hashable, Comparable, Codable, Sendable, CustomStringConvertible {
     public let year: Int
     public let month: Int
@@ -34,6 +37,11 @@ public struct Day: Hashable, Comparable, Codable, Sendable, CustomStringConverti
         calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
     }
 
+    public func date(atTimeOf moment: Date, calendar: Calendar = .current) -> Date {
+        let time = calendar.dateComponents([.hour, .minute], from: moment)
+        return date(calendar: calendar, hour: time.hour!, minute: time.minute!)
+    }
+
     public func adding(days: Int, calendar: Calendar = .current) -> Day {
         Day(calendar.date(byAdding: .day, value: days, to: date(calendar: calendar, hour: 12))!, calendar: calendar)
     }
@@ -42,9 +50,16 @@ public struct Day: Hashable, Comparable, Codable, Sendable, CustomStringConverti
         (a.year, a.month, a.day) < (b.year, b.month, b.day)
     }
 
-    /// ISO weekday-independent: 1 = Sunday … 7 = Saturday, matching `Calendar.weekday`.
     public func weekday(calendar: Calendar = .current) -> Int {
         calendar.component(.weekday, from: date(calendar: calendar, hour: 12))
+    }
+
+    public func startOfWeek(calendar: Calendar = .current) -> Day {
+        adding(days: -((weekday(calendar: calendar) - calendar.firstWeekday + 7) % 7), calendar: calendar)
+    }
+
+    public func days(to other: Day, calendar: Calendar = .current) -> Int {
+        calendar.dateComponents([.day], from: date(calendar: calendar), to: other.date(calendar: calendar)).day!
     }
 }
 
@@ -55,7 +70,6 @@ public enum RecurrenceUnit: String, Codable, CaseIterable, Sendable {
 public struct Recurrence: Hashable, Codable, Sendable {
     public var unit: RecurrenceUnit
     public var interval: Int
-    /// Only meaningful for `.week`. 1 = Sunday … 7 = Saturday. Empty means "same weekday as the due date".
     public var weekdays: Set<Int>
 
     public init(unit: RecurrenceUnit, interval: Int = 1, weekdays: Set<Int> = []) {
@@ -70,7 +84,6 @@ public struct Recurrence: Hashable, Codable, Sendable {
     public static let yearly = Recurrence(unit: .year)
     public static let weekdaysOnly = Recurrence(unit: .week, weekdays: [2, 3, 4, 5, 6])
 
-    /// The first occurrence strictly after `day`.
     public func next(after day: Day, calendar: Calendar = .current) -> Day {
         let base = day.date(calendar: calendar, hour: 12)
         switch unit {
@@ -87,7 +100,6 @@ public struct Recurrence: Hashable, Codable, Sendable {
             let first = weekdays.map(offset).min()!
             return day.adding(days: 7 * interval - current + first, calendar: calendar)
         case .month:
-            // Calendar clamps: Jan 31 + 1 month = Feb 28/29.
             return Day(calendar.date(byAdding: .month, value: interval, to: base)!, calendar: calendar)
         case .year:
             return Day(calendar.date(byAdding: .year, value: interval, to: base)!, calendar: calendar)
@@ -98,7 +110,6 @@ public struct Recurrence: Hashable, Codable, Sendable {
 public enum SortType: String, Codable, CaseIterable, Sendable {
     case manual, importance, dueDate, myDay, alphabetical, creationDate
 
-    /// Direction applied when the user first picks this sort.
     public var defaultAscending: Bool {
         switch self {
         case .importance, .creationDate: return false
@@ -118,7 +129,6 @@ public struct SortOrder: Hashable, Codable, Sendable {
 }
 
 public struct ListGroup: Identifiable, Hashable, Codable, Sendable {
-    /// What the group's folder sticker shows on it; `folder` shows nothing.
     public enum Icon: String, CaseIterable, Codable, Sendable {
         case folder, briefcase, house, book, graduationCap, heart, star, paperPlane, dumbbell
         case palette, music, cart, code, leaf, camera, gift, flag, sparkles
@@ -144,7 +154,6 @@ public struct ListGroup: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-/// A list's sticker in the sidebar. Colours name theme palette slots, so a theme file recolours them.
 public struct Sticker: Hashable, Codable, Sendable {
     public enum Shape: String, CaseIterable, Codable, Sendable {
         case circle, square, heart, star, cloud
@@ -173,6 +182,9 @@ public struct TaskList: Identifiable, Hashable, Codable, Sendable {
     public var sort: SortOrder
     public var showCompleted: Bool
     public var createdAt: Date
+    public var archivedAt: Date?
+
+    public var isArchived: Bool { archivedAt != nil }
 
     public init(
         id: ID = newID(),
@@ -183,7 +195,8 @@ public struct TaskList: Identifiable, Hashable, Codable, Sendable {
         sticker: Sticker = Sticker(.circle, .blue),
         sort: SortOrder = SortOrder(),
         showCompleted: Bool = true,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        archivedAt: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -194,6 +207,19 @@ public struct TaskList: Identifiable, Hashable, Codable, Sendable {
         self.sort = sort
         self.showCompleted = showCompleted
         self.createdAt = createdAt
+        self.archivedAt = archivedAt
+    }
+}
+
+public struct KeptRecap: Identifiable, Hashable, Codable, Sendable {
+    public var id: ID
+    public var keptAt: Date
+    public var content: String
+
+    public init(id: ID = newID(), keptAt: Date, content: String) {
+        self.id = id
+        self.keptAt = keptAt
+        self.content = content
     }
 }
 
@@ -207,10 +233,8 @@ public struct TodoTask: Identifiable, Hashable, Codable, Sendable {
     public var dueDay: Day?
     public var reminderAt: Date?
     public var recurrence: Recurrence?
-    /// The day this task was added to My Day. Only counts as "in My Day" when it equals today.
     public var committedDay: Day?
     public var committedOrder: Double
-    /// The day the user explicitly removed this task from My Day. Stops auto-populate and suggestions for that day.
     public var postponedDay: Day?
     public var categories: [String]
     public var position: Double
@@ -285,14 +309,13 @@ public struct Attachment: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-/// The whole document. Plain value types, so an undo entry is a cheap copy-on-write snapshot
-/// and persistence is a diff between two snapshots.
 public struct TodoState: Equatable, Sendable {
     public var groups: [ID: ListGroup] = [:]
     public var lists: [ID: TaskList] = [:]
     public var tasks: [ID: TodoTask] = [:]
     public var steps: [ID: TaskStep] = [:]
     public var attachments: [ID: Attachment] = [:]
+    public var keptRecaps: [ID: KeptRecap] = [:]
 
     public init() {}
 
@@ -312,8 +335,12 @@ public struct TodoState: Equatable, Sendable {
 
     public func lists(inGroup groupID: ID?) -> [TaskList] {
         lists.values
-            .filter { !$0.isInbox && $0.groupID == groupID }
+            .filter { !$0.isInbox && !$0.isArchived && $0.groupID == groupID }
             .sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+    }
+
+    public var archivedLists: [TaskList] {
+        lists.values.filter(\.isArchived).sorted { ($0.archivedAt!, $0.id) > ($1.archivedAt!, $1.id) }
     }
 
     public var sortedGroups: [ListGroup] {

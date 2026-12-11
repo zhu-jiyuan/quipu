@@ -5,9 +5,7 @@ func sectionTitle(_ kind: SectionKind, store: TodoStore) -> String? {
     switch kind {
     case .plain: return nil
     case .completed: return L("Completed")
-    case .list(let id):
-        guard let list = store.state.lists[id] else { return nil }
-        return list.isInbox ? L("Tasks") : list.title
+    case .list(let id): return store.state.lists[id]?.displayTitle
     case .earlier: return L("Earlier")
     case .today: return L("Today")
     case .tomorrow: return L("Tomorrow")
@@ -17,6 +15,7 @@ func sectionTitle(_ kind: SectionKind, store: TodoStore) -> String? {
     case .hitSteps: return L("Steps")
     case .hitNotes: return L("Notes")
     case .hitCategories: return L("Categories")
+    case .hitMemories: return L("In Memories")
     case .yesterday: return L("Yesterday")
     case .upcoming: return L("Upcoming")
     case .older: return L("Older")
@@ -38,31 +37,30 @@ struct TaskPaneView: View {
     }
 
     var body: some View {
+        let sections = sections
         VStack(spacing: 0) {
             if model.isSearching {
-                searchHeader
+                searchHeader(found: !sections.isEmpty)
             } else {
                 TaskHeader(model: model, container: container, sections: sections)
             }
-            content
+            content(sections)
             if !model.isSearching, container != .completed {
                 AddTaskBar(model: model, container: container)
             }
         }
     }
 
-    private var searchHeader: some View {
-        let empty = sections.isEmpty
-        return Text(L(empty ? "No results for: %@" : "Results for: %@", model.search))
+    private func searchHeader(found: Bool) -> some View {
+        Text(L(found ? "Results for: %@" : "No results for: %@", model.search))
             .font(journal.title(28))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 28)
             .padding(.top, 34)
             .padding(.bottom, 14)
-            .testID("search-title")
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(_ sections: [TaskSection]) -> some View {
         if sections.isEmpty {
             EmptyStateView(text: model.isSearching ? L("Try another word.") : emptyText) { emptyArt }
         } else {
@@ -82,38 +80,30 @@ struct TaskPaneView: View {
                 .contextMenu(forSelectionType: ID.self) { ids in
                     TaskContextMenu(model: model, ids: Array(ids))
                 }
-                // Rows slide in, out and between sections whatever moved them, undo included.
-                .animation(.snappy(duration: 0.3), value: rowLayout)
+                .animation(.snappy(duration: 0.3), value: rowLayout(sections))
                 .onChange(of: model.revealTask) { _, id in
                     guard let id else { return }
                     withAnimation(.snappy) { proxy.scrollTo(id) }
                     model.revealTask = nil
                 }
             }
-            // Another list is another page: it replaces this one instead of animating row by row.
             .id(container)
         }
     }
 
-    /// What the rows are and where they sit, without their contents.
-    private var rowLayout: [String] {
+    private func rowLayout(_ sections: [TaskSection]) -> [String] {
         sections.flatMap { section in
             ["\(section.kind)"] + (collapsed.contains(section.kind) ? [] : section.tasks.map(\.id))
         }
     }
 
     @ViewBuilder private var emptyArt: some View {
-        switch container {
-        case _ where model.isSearching: IconSticker(symbol: "magnifyingglass", color: .blue, size: 76, tilt: -8)
-        case .myDay: IconSticker(symbol: "sun.max", color: .butter, size: 76, tilt: -8)
-        case .important: IconSticker(symbol: "star", color: .pink, size: 76, tilt: -8)
-        case .planned: IconSticker(symbol: "calendar", color: .blue, size: 76, tilt: -8)
-        case .all: IconSticker(symbol: "infinity", color: .coral, size: 76, tilt: -8)
-        case .completed: IconSticker(symbol: "checkmark", color: .sage, size: 76, tilt: -8)
-        case .list(let id):
-            if let sticker = store.state.lists[id]?.sticker {
-                StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: 68, tilt: stickerTilt(id))
-            }
+        if model.isSearching {
+            IconSticker(symbol: "magnifyingglass", color: .blue, size: 76, tilt: -8)
+        } else if let smart = SmartList.of(container) {
+            IconSticker(symbol: smart.icon, color: smart.color, size: 76, tilt: -8)
+        } else if case .list(let id) = container, let sticker = store.state.lists[id]?.sticker {
+            StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: 68, tilt: stickerTilt(id))
         }
     }
 
@@ -140,7 +130,9 @@ struct TaskPaneView: View {
         }
         if !collapsed.contains(section.kind) {
             let ids = section.tasks.map(\.id)
-            if allowsMove, section.kind == .plain {
+            if section.kind == .hitMemories {
+                ForEach(section.tasks) { memoryHit($0) }
+            } else if allowsMove, section.kind == .plain {
                 ForEach(section.tasks) { taskRow($0) }
                     .onMove { store.reorderTasks(visible: ids, moving: $0, to: $1, in: container) }
             } else {
@@ -151,19 +143,45 @@ struct TaskPaneView: View {
 
     private func taskRow(_ task: TodoTask) -> some View {
         let isSelected = model.selectedTasks.contains(task.id)
-        let dragged = isSelected ? Array(model.selectedTasks) : [task.id]
         return TaskRow(model: model, task: task, showListName: !isInSingleList, isSelected: isSelected)
             .tag(task.id)
             .listRowInsets(EdgeInsets(top: 1.5, leading: 18, bottom: 1.5, trailing: 18))
             .listRowSeparator(.hidden)
-            .itemProvider { NSItemProvider(object: dragPayload(tasks: dragged) as NSString) }
-            // Last: a drag modifier after it would hide the row background from the List.
+            .itemProvider {
+                let shown = sections.flatMap(\.tasks).map(\.id)
+                let dragged = isSelected ? shown.filter(model.selectedTasks.contains) : [task.id]
+                return NSItemProvider(object: model.beginDrag(.tasks(dragged)) as NSString)
+            }
             .listRowBackground(
                 Color.clear
                     .labelSticker(isSelected, cornerRadius: 12, edge: journal.inkBlue)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 2)
             )
+    }
+
+    private func memoryHit(_ task: TodoTask) -> some View {
+        Button { model.showMemory(.list(task.listID)) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: task.isCompleted ? "checkmark.circle.fill" : "circle").foregroundStyle(journal.muted)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(task.title).strikethrough(task.isCompleted).foregroundStyle(journal.ink)
+                    Text(L("%@ · in Memories", store.state.lists[task.listID]?.title ?? ""))
+                        .font(.system(size: 11))
+                        .foregroundStyle(journal.muted)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "archivebox").foregroundStyle(journal.muted)
+            }
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .selectionDisabled()
+        .listRowInsets(EdgeInsets(top: 1.5, leading: 26, bottom: 1.5, trailing: 26))
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+        .testID("memory-hit-\(task.title)")
     }
 
     private var isInSingleList: Bool {
@@ -222,14 +240,11 @@ private struct EmptyStateView<Art: View>: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(journal.muted)
                 .frame(maxWidth: 320)
-                .testID("empty-state")
             Spacer()
         }
         .frame(maxWidth: .infinity)
     }
 }
-
-// MARK: Header
 
 private struct TaskHeader: View {
     @Bindable var model: AppModel
@@ -241,10 +256,10 @@ private struct TaskHeader: View {
     private var queries: Queries { model.queries }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 18) {
-            if container == .myDay {
-                CalendarSticker(day: model.currentDay)
-                    .padding(.top, 4)
+        HStack(alignment: .top, spacing: 16) {
+            if case .list(let id) = container, let sticker = store.state.lists[id]?.sticker {
+                StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: 40, tilt: stickerTilt(id))
+                    .padding(.top, 2)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(model.title(of: container))
@@ -254,11 +269,20 @@ private struct TaskHeader: View {
                 WavyLine()
                     .stroke(journal.inkBlue, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .frame(width: 130, height: 7)
-                let tasks = sections.flatMap(\.tasks)
-                if !tasks.isEmpty {
-                    ProgressDots(done: tasks.filter(\.isCompleted).count, total: tasks.count)
-                        .padding(.top, 4)
+                if container == .myDay, !model.showSidebar {
+                    let date = model.currentDay.date(calendar: store.calendar, hour: 12)
+                    Text(date.formatted(.dateTime.month(.abbreviated).day().weekday(.wide)))
+                        .font(.system(size: 12))
+                        .foregroundStyle(journal.muted)
                 }
+                let tasks = sections.flatMap(\.tasks)
+                HStack(spacing: 10) {
+                    if !tasks.isEmpty {
+                        ProgressDots(done: tasks.filter(\.isCompleted).count, total: tasks.count)
+                    }
+                    putAway
+                }
+                .padding(.top, 4)
                 sortIndicator
             }
             Spacer(minLength: 8)
@@ -266,14 +290,13 @@ private struct TaskHeader: View {
                 if container == .planned { plannedFilter }
                 listOptions
                 if container == .myDay {
-                    StickerButton(
-                        symbol: model.showSuggestions ? "lightbulb.fill" : "lightbulb",
-                        color: .blue,
-                        help: L(model.showSuggestions ? "Hide suggestions" : "Show suggestions"),
-                        tilt: 5
-                    ) {
-                        model.showSuggestions.toggle()
+                    Button { model.showSuggestions.toggle() } label: {
+                        IconSticker(symbol: model.showSuggestions ? "lightbulb.fill" : "lightbulb", color: .blue, size: 30, tilt: 5)
+                            .frame(width: 36, height: 36)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(PressableStyle())
+                    .help(L(model.showSuggestions ? "Hide suggestions" : "Show suggestions"))
                     .testID("toggle-suggestions")
                 }
             }
@@ -282,6 +305,25 @@ private struct TaskHeader: View {
         .padding(.horizontal, 28)
         .padding(.top, 30)
         .padding(.bottom, 12)
+    }
+
+    @ViewBuilder private var putAway: some View {
+        if case .list(let id) = container, let list = store.state.lists[id], !list.isInbox {
+            let tasks = store.state.tasks(inList: id)
+            if !tasks.isEmpty, tasks.allSatisfy(\.isCompleted) {
+                Button { model.archiveList(id) } label: {
+                    Label(L("Put away in Memories"), systemImage: "archivebox")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(journal.inkBlue)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .overlay(Capsule().strokeBorder(journal.inkBlue, lineWidth: 1.2))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .testID("put-away")
+            }
+        }
     }
 
     @ViewBuilder private var sortIndicator: some View {
@@ -346,7 +388,6 @@ private struct TaskHeader: View {
             .overlay(Capsule().strokeBorder(journal.stickerBorder, lineWidth: journal.stickers ? 2.5 : 0))
         }
         .fixedSize()
-        .testID("planned-filter")
     }
 
     private static func filterTitle(_ filter: PlannedFilter) -> String {
@@ -365,16 +406,8 @@ private struct TaskHeader: View {
             if queries.allowsSorting(container) {
                 Menu(L("Sort by")) { sortMenu }
             }
-            if showsCompletedToggle {
-                let showing = queries.showCompleted(in: container)
-                Button(L(showing ? "Hide completed tasks" : "Show completed tasks")) {
-                    store.setShowCompleted(!showing, for: container)
-                }
-            }
-            Button(L("Print list")) { model.printCurrentList() }
+            ListActions(model: model)
             if case .list(let id) = container, store.state.lists[id]?.isInbox == false {
-                Divider()
-                Button(L("Rename list")) { model.renamingList = id }
                 Button(L("Delete list"), role: .destructive) { model.deleteList(id) }
             }
         } label: {
@@ -384,16 +417,8 @@ private struct TaskHeader: View {
                 .background(Circle().fill(journal.sticker(.sage)))
                 .overlay(Circle().strokeBorder(journal.stickerBorder, lineWidth: journal.stickers ? 2.5 : 0))
         }
-        .rotationEffect(.degrees(journal.stickers ? -6 : 0))
+        .rotationEffect(journal.tilt(-6))
         .help(L("List options"))
-        .testID("list-options")
-    }
-
-    private var showsCompletedToggle: Bool {
-        switch container {
-        case .myDay, .list: return true
-        default: return false
-        }
     }
 
     @ViewBuilder private var sortMenu: some View {
@@ -410,273 +435,6 @@ private struct TaskHeader: View {
         }
     }
 }
-
-// MARK: Add task
-
-private struct AddTaskBar: View {
-    @Bindable var model: AppModel
-    let container: Container
-
-    @State private var text = ""
-    @State private var dueDay: Day?
-    @State private var showDatePicker = false
-    @State private var pickedDate = Date()
-    /// Phrases taken back from the date parser: they stay in the title as typed.
-    @State private var ignored: [String] = []
-    /// What AI made of the text, while its card is open.
-    @State private var drafting: Drafting?
-    @Environment(\.journal) private var journal
-
-    private var placeholder: String {
-        switch container {
-        case .myDay: return L("What will you focus on today?")
-        case .planned: return L("Add a task due today")
-        case .list(let id):
-            if let list = model.store.state.lists[id], !list.isInbox {
-                return L("Add a task in “%@”", list.title)
-            }
-            return L("Add a task")
-        default: return L("Add a task")
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 8) {
-            if let drafting {
-                DraftCard(
-                    model: model, drafting: drafting, text: text,
-                    add: addDrafts, readAgain: draft, cancel: escape, close: closeDrafts
-                )
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            // The date parser reads one task; once AI is reading the text, its marks mislead.
-            bar(drafting != nil ? nil : parsed)
-        }
-        .animation(.snappy(duration: 0.25), value: drafting != nil)
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 18)
-        .onChange(of: text) {
-            if text.isEmpty {
-                ignored = []
-                closeDrafts()
-            } else if drafting?.current == nil {
-                // Typing over a text still being read: that reading is of words no longer there.
-                closeDrafts()
-            }
-        }
-    }
-
-    private func bar(_ parsed: TaskDraft?) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "plus")
-                .fontWeight(.bold)
-                .foregroundStyle(journal.inkBlue)
-                .frame(width: 20)
-            // Drawn by hand: macOS ignores colour on a text field's placeholder, and the system grey can
-            // be unreadable on a theme's paper.
-            ZStack(alignment: .leading) {
-                if text.isEmpty {
-                    Text(placeholder)
-                        .foregroundStyle(journal.muted)
-                        .lineLimit(1)
-                        .allowsHitTesting(false)
-                }
-                TaskField(
-                    text: $text,
-                    marks: parsed?.spans.map(\.range) ?? [],
-                    font: journal.bodyFont,
-                    textColor: NSColor(journal.ink),
-                    markColor: NSColor(journal.inkBlue).withAlphaComponent(0.24),
-                    focusRequest: model.focusAddTask,
-                    onSubmit: submit,
-                    onCancel: escape
-                )
-                .testID("add-task-field", value: text)
-            }
-            if let parsed { chips(parsed) }
-            if !text.isEmpty { dueMenu }
-            if model.canDraftWithAI, !text.isEmpty { aiButton }
-        }
-        .padding(.horizontal, 16)
-        .frame(height: 46)
-        .dashedSpot(cornerRadius: 23)
-    }
-
-    /// What the title will turn into, shown while typing so a recognised date is no surprise.
-    private var parsed: TaskDraft? {
-        let store = model.store
-        guard store.settings.recognizeDates, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        let result = DateParser(now: store.now(), calendar: store.calendar).parse(text, ignoring: ignored)
-        return result.hasDetails ? result : nil
-    }
-
-    private struct Chip {
-        let id: String
-        let text: String
-        let symbol: String
-        /// The typed words behind it, which its ✕ hands back to the title.
-        let phrases: [String]
-    }
-
-    private func chipItems(_ parsed: TaskDraft) -> [Chip] {
-        func phrases(_ fields: Set<TaskDraft.Span.Field>) -> [String] {
-            parsed.spans.filter { fields.contains($0.field) }.map(\.text)
-        }
-        let today = model.currentDay
-        var items: [Chip] = []
-        if let reminder = parsed.reminderAt {
-            items.append(Chip(id: "reminder", text: DateText.reminder(reminder, today: today), symbol: "bell", phrases: phrases([.day, .time])))
-        } else if dueDay == nil, let day = parsed.dueDay, !phrases([.day]).isEmpty {
-            items.append(Chip(id: "day", text: DateText.day(day, today: today), symbol: "calendar", phrases: phrases([.day])))
-        }
-        if let rule = parsed.recurrence {
-            items.append(Chip(id: "repeat", text: DateText.recurrence(rule), symbol: "repeat", phrases: phrases([.recurrence])))
-        }
-        for span in parsed.spans where span.field == .category {
-            let name = String(span.text.dropFirst())
-            items.append(Chip(id: "tag-\(name)", text: TaskCategory.displayName(name), symbol: "tag", phrases: [span.text]))
-        }
-        return items
-    }
-
-    private func chips(_ parsed: TaskDraft) -> some View {
-        HStack(spacing: 6) {
-            ForEach(chipItems(parsed), id: \.id) { chip in
-                Button {
-                    ignored += chip.phrases
-                } label: {
-                    HStack(spacing: 5) {
-                        Label(chip.text, systemImage: chip.symbol)
-                        Image(systemName: "xmark")
-                            .font(.system(size: 8, weight: .bold))
-                            .opacity(0.55)
-                    }
-                    .font(journal.small)
-                    .lineLimit(1)
-                    .foregroundStyle(journal.ink(on: .blue))
-                    .padding(.horizontal, 8)
-                    .frame(height: 22)
-                    .background(Capsule(style: .circular).fill(journal.sticker(.blue)))
-                    .contentShape(Capsule(style: .circular))
-                }
-                .buttonStyle(PressableStyle())
-                .help(L("Keep “%@” as text", chip.phrases.joined(separator: " ")))
-                .testID("chip-\(chip.id)")
-            }
-        }
-        .fixedSize()
-        .testID("add-task-chips")
-    }
-
-    private var aiButton: some View {
-        Button(action: draft) {
-            Group {
-                if drafting?.asking != nil {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "sparkles").fontWeight(.semibold)
-                }
-            }
-            .frame(width: 22, height: 22)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
-        .foregroundStyle(journal.inkBlue)
-        .keyboardShortcut(.return, modifiers: .command)
-        .disabled(drafting?.asking != nil)
-        .help(L("Sort it out with AI (⌘↩)"))
-        .testID("add-task-ai")
-    }
-
-    private var dueMenu: some View {
-        Menu {
-            Button(L("Due today")) { dueDay = model.currentDay }
-            Button(L("Due tomorrow")) { dueDay = model.currentDay.adding(days: 1) }
-            Button(L("Due next week")) { dueDay = DateText.nextWeek(from: model.currentDay) }
-            Button(L("Pick a date")) { showDatePicker = true }
-            if dueDay != nil {
-                Divider()
-                Button(L("Remove due date")) { dueDay = nil }
-            }
-        } label: {
-            if let dueDay {
-                Label(DateText.day(dueDay, today: model.currentDay), systemImage: "calendar")
-            } else {
-                Image(systemName: "calendar")
-            }
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(L("Add due date"))
-        .popover(isPresented: $showDatePicker) {
-            VStack(spacing: 8) {
-                DatePicker("", selection: $pickedDate, displayedComponents: .date)
-                    .datePickerStyle(.graphical)
-                    .labelsHidden()
-                Button(L("Save")) {
-                    dueDay = Day(pickedDate)
-                    showDatePicker = false
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding()
-        }
-    }
-
-    private func submit() {
-        if drafting != nil { return addDrafts() }
-        guard let id = model.store.addTask(title: text, to: container, dueDay: dueDay, ignoring: ignored) else { return }
-        clear()
-        model.revealTask = id
-        if model.store.settings.openDetailOnCreate {
-            model.selectedTasks = [id]
-        }
-    }
-
-    private func addDrafts() {
-        guard let drafting, drafting.asking == nil else { return }
-        let drafts = drafting.items.map(\.task).filter { !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        guard !drafts.isEmpty else { return }
-        let ids = model.store.addTasks(drafts, to: container)
-        closeDrafts()
-        clear()
-        model.revealTask = ids.first
-        model.showToast(L("Added “%@”", drafts.map(\.title).joined(separator: L(", "))))
-    }
-
-    private func clear() {
-        text = ""
-        dueDay = nil
-        ignored = []
-    }
-
-    /// Reading again keeps what was there as a version to go back to.
-    private func draft() {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, drafting?.asking == nil else { return }
-        let session = drafting ?? Drafting(model: model)
-        drafting = session
-        session.read(text)
-    }
-
-    /// Esc stops a request; with nothing read yet, or nothing running, it closes the card.
-    private func escape() {
-        guard let drafting else { return }
-        if drafting.asking != nil, drafting.current != nil {
-            drafting.cancel()
-        } else {
-            closeDrafts()
-        }
-    }
-
-    private func closeDrafts() {
-        drafting?.cancel()
-        drafting = nil
-    }
-}
-
-// MARK: Context menu
 
 struct TaskContextMenu: View {
     @Bindable var model: AppModel
@@ -702,7 +460,7 @@ struct TaskContextMenu: View {
             Divider()
             Menu(L("Move task to...")) {
                 ForEach(model.queries.sidebarOrderedLists()) { list in
-                    Button(model.displayTitle(list)) { store.moveTasks(ids, toList: list.id) }
+                    Button(list.displayTitle) { store.moveTasks(ids, toList: list.id) }
                 }
             }
             Button(ids.count == 1 ? L("Create new list from this task") : L("Create new list from %d tasks", ids.count)) {
@@ -717,6 +475,29 @@ struct TaskContextMenu: View {
             Button(ids.count == 1 ? L("Delete task") : L("Delete %d tasks", ids.count), role: .destructive) {
                 model.deleteTasks(ids)
             }
+        } else {
+            Button(L("New task")) { model.focusAddTask += 1 }
+            ListActions(model: model)
+        }
+    }
+}
+
+private struct ListActions: View {
+    let model: AppModel
+
+    var body: some View {
+        let container = model.selection
+        let list: ID? = if case .list(let id) = container { id } else { nil }
+        if container == .myDay || list != nil {
+            let showing = model.queries.showCompleted(in: container)
+            Button(L(showing ? "Hide completed tasks" : "Show completed tasks")) {
+                model.store.setShowCompleted(!showing, for: container)
+            }
+        }
+        Button(L("Print list")) { model.printCurrentList() }
+        if let list {
+            Divider()
+            Button(L("Edit list…")) { model.edit(.list(list)) }
         }
     }
 }

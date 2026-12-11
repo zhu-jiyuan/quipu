@@ -1,19 +1,17 @@
 import Foundation
 
-/// The quick choices for a recap. Each runs from its first day up to today.
 public enum RecapPeriod: String, CaseIterable, Sendable {
     case today, week, month, year
 
     public func start(today: Day, calendar: Calendar) -> Day {
         switch self {
         case .today: return today
-        case .week: return today.adding(days: -((today.weekday(calendar: calendar) - calendar.firstWeekday + 7) % 7), calendar: calendar)
+        case .week: return today.startOfWeek(calendar: calendar)
         case .month: return Day(year: today.year, month: today.month, day: 1)
         case .year: return Day(year: today.year, month: 1, day: 1)
         }
     }
 
-    /// What a period is compared with: the same days a month or a year back, else as many days just before.
     public static func comparison(for period: RecapPeriod?, start: Day, end: Day, calendar: Calendar) -> (start: Day, end: Day) {
         func shift(_ day: Day, _ component: Calendar.Component, _ value: Int) -> Day {
             Day(calendar.date(byAdding: component, value: value, to: day.date(calendar: calendar, hour: 12))!, calendar: calendar)
@@ -22,13 +20,12 @@ public enum RecapPeriod: String, CaseIterable, Sendable {
         case .month: return (shift(start, .month, -1), shift(end, .month, -1))
         case .year: return (shift(start, .year, -1), shift(end, .year, -1))
         default:
-            let length = calendar.dateComponents([.day], from: start.date(calendar: calendar), to: end.date(calendar: calendar)).day! + 1
+            let length = start.days(to: end, calendar: calendar) + 1
             return (start.adding(days: -length, calendar: calendar), end.adding(days: -length, calendar: calendar))
         }
     }
 }
 
-/// What was done from one day through another: the record a recap prints.
 public struct Recap: Equatable, Sendable {
     public struct ListCount: Equatable, Sendable {
         public var listID: ID
@@ -37,31 +34,30 @@ public struct Recap: Equatable, Sendable {
 
     public var start: Day
     public var end: Day
-    /// Completed in the period, in the order they were done.
     public var tasks: [TodoTask]
-    /// The lists they were in, most done first.
     public var lists: [ListCount]
     public var important: Int
-    /// Ticked steps of those tasks. Steps keep no time of their own, so they count with their task.
     public var steps: Int
     public var byDay: [Day: Int]
-    /// Tasks done in each hour of the day, 0 to 23.
     public var byHour: [Int]
-    /// The day the most was done, the earlier one on a tie.
     public var busiestDay: Day?
-    /// Done in the period being compared with, if one was given.
     public var previousCount: Int?
-    /// Days in a row with something done, up to the period's last day (or the day before, if that one is
-    /// still empty), counted back past the period's start.
     public var streak: Int
-    /// The longest such run inside the period.
     public var longestStreak: Int
-    /// The completions earliest and latest in their day.
     public var earliest: Date?
     public var latest: Date?
 
     public var activeDays: Int { byDay.count }
     public var busiestCount: Int { busiestDay.flatMap { byDay[$0] } ?? 0 }
+    public var busiestHour: Int? {
+        byHour.indices.max { byHour[$0] < byHour[$1] }.flatMap { byHour[$0] > 0 ? $0 : nil }
+    }
+}
+
+extension TodoTask {
+    public func waitedDays(calendar: Calendar) -> Int? {
+        completedAt.map { Day(createdAt, calendar: calendar).days(to: Day($0, calendar: calendar), calendar: calendar) }
+    }
 }
 
 extension Queries {

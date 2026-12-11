@@ -2,19 +2,15 @@ import AppKit
 import SwiftUI
 import TodoCore
 
-/// The look in use: the theme file's colours and the config's fonts, as SwiftUI values.
 struct Journal {
     let theme: Theme
     let paper: Color
     let ink: Color
     let muted: Color
-    /// Cursor colour, kept readable: links, the add buttons and the wavy underline.
     let inkBlue: Color
-    /// Selection background: the white label a selected row becomes, and cards.
     let card: Color
     let line: Color
     let stickerBorder: Color
-    /// Overdue and error text: the coral sticker colour, darkened until it reads as text.
     let alert: Color
     var stickers: Bool { theme.stickers }
 
@@ -41,47 +37,44 @@ struct Journal {
 
     func sticker(_ color: Sticker.Color) -> Color { Color(theme.color(color)) }
 
-    /// Ink for anything drawn on a sticker. Sticker colours are pale in most themes, so text in the
-    /// theme's foreground would vanish on them in a dark theme.
+    func tilt(_ degrees: Double) -> Angle { .degrees(stickers ? degrees : 0) }
+
+    func tick(for list: Sticker?) -> Sticker {
+        theme.checkbox == .sticker ? list ?? Sticker(.circle, .sage) : Sticker(.circle, .sage)
+    }
+
     func ink(on color: Sticker.Color) -> Color {
         let dark = theme.foreground.luminance < theme.background.luminance ? theme.foreground : theme.background
         return theme.color(color).luminance > 0.3 ? Color(dark) : .white
     }
 
-    /// Text on a field of the accent colour.
     var onAccent: Color {
         let inkIsDark = theme.foreground.luminance < theme.background.luminance
         let (dark, light) = inkIsDark ? (theme.foreground, theme.background) : (theme.background, theme.foreground)
         return Color(theme.accent.luminance > 0.45 ? dark : light)
     }
 
-    /// A rubber stamp's ink: the coral sticker colour, deep enough to read as a stamp.
     var stamp: Color { Color(theme.color(.coral).mixed(with: theme.foreground, 0.22)) }
 
     var body: Font { Font(bodyFont as CTFont) }
-    var small: Font { font(bodyDescriptor, size: bodySize - 2) { NSFont.systemFont(ofSize: $0) } }
-    /// The body face for AppKit views.
+    var small: Font { Font(nsFont(bodyDescriptor, size: bodySize - 2) { NSFont.systemFont(ofSize: $0) } as CTFont) }
     var bodyFont: NSFont { nsFont(bodyDescriptor, size: bodySize) { NSFont.systemFont(ofSize: $0) } }
 
-    /// Headings. Without a configured family, the rounded system face.
-    func title(_ size: CGFloat) -> Font {
-        font(titleDescriptor, size: size) { size in
+    func title(_ size: CGFloat) -> Font { Font(titleFont(size) as CTFont) }
+
+    func titleFont(_ size: CGFloat) -> NSFont {
+        nsFont(titleDescriptor, size: size) { size in
             let base = NSFont.systemFont(ofSize: size, weight: .semibold)
             return base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor: $0, size: size) } ?? base
         }
-    }
-
-    private func font(_ descriptor: NSFontDescriptor?, size: CGFloat, fallback: (CGFloat) -> NSFont) -> Font {
-        Font(nsFont(descriptor, size: size, fallback: fallback) as CTFont)
     }
 
     private func nsFont(_ descriptor: NSFontDescriptor?, size: CGFloat, fallback: (CGFloat) -> NSFont) -> NSFont {
         descriptor.flatMap { NSFont(descriptor: $0, size: size) } ?? fallback(size)
     }
 
-    /// The first installed family, with the rest as its cascade list, so a Latin face can hand Chinese
-    /// to a CJK one the way Ghostty's font-codepoint-map does. Families that are not installed are skipped.
     private static func descriptor(_ families: [String]) -> NSFontDescriptor? {
+        guard !families.isEmpty else { return nil }
         let installed = Set(NSFontManager.shared.availableFontFamilies)
         let usable = families.filter(installed.contains)
         guard let first = usable.first else { return nil }
@@ -107,13 +100,10 @@ extension EnvironmentValues {
     }
 }
 
-/// A stable slant per item, so stickers look stuck on by hand but do not move between launches.
 func stickerTilt(_ seed: String, range: Double = 8) -> Double {
     let sum = seed.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
     return Double(sum % Int(range * 2 + 1)) - range
 }
-
-// MARK: Paper
 
 struct PaperBackground: View {
     @Environment(\.journal) private var journal
@@ -153,8 +143,6 @@ struct PaperBackground: View {
     }
 }
 
-// MARK: Stickers
-
 struct StickerShape: Shape {
     let kind: Sticker.Shape
 
@@ -193,8 +181,6 @@ struct StickerShape: Shape {
     }
 }
 
-/// A die-cut sticker: the shape in a colour, with a white border and a shadow, stuck on at a slant.
-/// With stickers off in the theme it is a flat shape.
 struct StickerView: View {
     let shape: Sticker.Shape
     let color: Color
@@ -213,11 +199,10 @@ struct StickerView: View {
             outline.fill(color)
         }
         .frame(width: size, height: size)
-        .rotationEffect(.degrees(journal.stickers ? tilt : 0))
+        .rotationEffect(journal.tilt(tilt))
     }
 }
 
-/// A round sticker with a symbol on it; without a colour, an empty dashed spot where it would go.
 struct IconSticker: View {
     let symbol: String
     let color: Sticker.Color?
@@ -237,19 +222,17 @@ struct IconSticker: View {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.44, weight: .semibold))
                 .foregroundStyle(color.map(journal.ink) ?? journal.muted)
-                .rotationEffect(.degrees(color != nil && journal.stickers ? tilt : 0))
+                .rotationEffect(journal.tilt(color == nil ? 0 : tilt))
         }
         .frame(width: size, height: size)
     }
 }
 
 extension View {
-    /// A white label stuck on the page: how cards look, and with an `edge` a selected task.
     func labelSticker(_ isOn: Bool = true, cornerRadius: CGFloat = 12, edge: Color? = nil) -> some View {
         modifier(LabelSticker(isOn: isOn, cornerRadius: cornerRadius, edge: edge))
     }
 
-    /// An empty spot with a dashed outline: where something can go.
     func dashedSpot(cornerRadius: CGFloat = 20, fill: Bool = true) -> some View {
         modifier(DashedSpot(cornerRadius: cornerRadius, fill: fill))
     }
@@ -293,43 +276,6 @@ private struct DashedSpot: ViewModifier {
     }
 }
 
-// MARK: Journal pieces
-
-/// Tear-off calendar: month on a coral band, the day large, the weekday under it.
-struct CalendarSticker: View {
-    let day: Day
-    var width: CGFloat = 58
-    @Environment(\.journal) private var journal
-
-    var body: some View {
-        let date = day.date(hour: 12)
-        VStack(spacing: 0) {
-            Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
-                .font(.system(size: width * 0.17, weight: .bold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 2)
-                .foregroundStyle(journal.ink(on: .coral))
-                .background(journal.sticker(.coral))
-            Text("\(day.day)")
-                .font(journal.title(width * 0.55))
-                .padding(.top, 1)
-            Text(date.formatted(.dateTime.weekday(.abbreviated)))
-                .font(.system(size: width * 0.17))
-                .foregroundStyle(journal.muted)
-                .padding(.bottom, 4)
-        }
-        .foregroundStyle(journal.ink)
-        .frame(width: width)
-        .background(journal.card)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(journal.stickerBorder, lineWidth: journal.stickers ? 3 : 0))
-        .shadow(color: .black.opacity(journal.stickers ? 0.2 : 0.06), radius: 3, y: 2)
-        .rotationEffect(.degrees(journal.stickers ? -4 : 0))
-        .accessibilityHidden(true)
-    }
-}
-
-/// A hand-drawn wavy underline.
 struct WavyLine: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -350,7 +296,6 @@ struct WavyLine: Shape {
     }
 }
 
-/// One dot per task, filled for each done: progress at a glance.
 struct ProgressDots: View {
     let done: Int
     let total: Int
@@ -375,29 +320,30 @@ struct ProgressDots: View {
     }
 }
 
-/// Completing puts a sticker on the empty spot.
 struct CompletionSticker: View {
     let isCompleted: Bool
     let seed: String
     var size: CGFloat = 22
+    var sticker: Sticker?
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.journal) private var journal
 
     var body: some View {
+        let mark = journal.tick(for: sticker)
         Button(action: action) {
             ZStack {
                 if isCompleted {
                     ZStack {
-                        StickerView(shape: .circle, color: journal.sticker(.sage), size: size + 2, tilt: stickerTilt(seed))
+                        StickerView(shape: mark.shape, color: journal.sticker(mark.color), size: size + 2, tilt: stickerTilt(seed))
                         Image(systemName: "checkmark")
                             .font(.system(size: size * 0.5, weight: .bold))
-                            .foregroundStyle(journal.ink(on: .sage))
+                            .foregroundStyle(journal.ink(on: mark.color))
                     }
                     .transition(.scale(scale: 0.2).combined(with: .opacity))
                 } else {
-                    Circle()
-                        .strokeBorder(journal.ink, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2.4]))
+                    StickerShape(kind: mark.shape)
+                        .stroke(journal.ink, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2.4]))
                         .frame(width: size, height: size)
                     if hovering {
                         Image(systemName: "checkmark")
@@ -418,7 +364,6 @@ struct CompletionSticker: View {
 
 struct StarButton: View {
     let isOn: Bool
-    /// Off, an empty star is not drawn but its spot still takes a click.
     var showsEmpty = true
     var size: CGFloat = 20
     let action: () -> Void
@@ -446,26 +391,6 @@ struct StarButton: View {
     }
 }
 
-/// Small round sticker button for a toolbar action.
-struct StickerButton: View {
-    let symbol: String
-    let color: Sticker.Color
-    let help: String
-    var tilt: Double = -5
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            IconSticker(symbol: symbol, color: color, size: 30, tilt: tilt)
-                .frame(width: 36, height: 36)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(PressableStyle())
-        .help(help)
-    }
-}
-
-/// A plain button that gives a little under the pointer, like pressing on a sticker.
 struct PressableStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -474,10 +399,6 @@ struct PressableStyle: ButtonStyle {
     }
 }
 
-// MARK: Tape and folders
-
-/// Washi tape across the current row: the row's sticker colour with torn ends and faint stripes, stuck
-/// on at a slant and pulled on from the left. Flat themes get a plain band.
 struct WashiTape: View {
     let color: Sticker.Color
     @State private var pulled = false
@@ -502,7 +423,6 @@ struct WashiTape: View {
     }
 }
 
-/// A band with zigzag ends, as tape torn off the roll.
 private struct TornBand: Shape {
     func path(in rect: CGRect) -> Path {
         let teeth = 6
@@ -536,7 +456,6 @@ private struct Stripes: Shape {
     }
 }
 
-/// A folder outline in a 24-point grid: a tab at the top left, then the body.
 struct FolderShape: Shape {
     func path(in rect: CGRect) -> Path {
         let s = rect.width / 24
@@ -555,32 +474,15 @@ struct FolderShape: Shape {
     }
 }
 
-/// A group's folder: a sticker in its colour with its icon on it. Folded, the lists inside peek out of
-/// the top as sheets in their colours, at most three.
 struct FolderSticker: View {
     let color: Sticker.Color
     let icon: ListGroup.Icon
-    var sheets: [Sticker.Color] = []
     var size: CGFloat = 24
     var tilt: Double = -5
     @Environment(\.journal) private var journal
 
-    private static let places: [(x: CGFloat, y: CGFloat, angle: Double)] = [(4.5, -0.5, -14), (8, -1.6, 2), (11.5, -0.4, 15)]
-
     var body: some View {
-        let s = size / 24
         ZStack {
-            ForEach(Array(sheets.prefix(3).enumerated()), id: \.offset) { index, sheet in
-                let place = Self.places[index]
-                RoundedRectangle(cornerRadius: 1.2 * s)
-                    .fill(journal.sticker(sheet))
-                    .overlay(RoundedRectangle(cornerRadius: 1.2 * s).strokeBorder(journal.stickerBorder, lineWidth: 1.4 * s))
-                    .frame(width: 9 * s, height: 10 * s)
-                    .position(x: (place.x + 4.5) * s, y: (place.y + 5) * s)
-                    .frame(width: size, height: size)
-                    .rotationEffect(.degrees(place.angle), anchor: UnitPoint(x: 0.5, y: 1 / 3))
-                    .transition(.offset(y: 5 * s).combined(with: .opacity))
-            }
             if journal.stickers {
                 FolderShape()
                     .stroke(journal.stickerBorder, style: StrokeStyle(lineWidth: max(2.5, size * 0.13), lineJoin: .round))
@@ -595,12 +497,11 @@ struct FolderSticker: View {
             }
         }
         .frame(width: size, height: size)
-        .rotationEffect(.degrees(journal.stickers ? tilt : 0))
+        .rotationEffect(journal.tilt(tilt))
     }
 }
 
 extension ListGroup.Icon {
-    /// The SF Symbol drawn on the folder; a plain folder has none.
     var symbol: String? {
         switch self {
         case .folder: return nil
@@ -645,5 +546,14 @@ extension ListGroup.Icon {
         case .flag: return L("Goals")
         case .sparkles: return L("Ideas")
         }
+    }
+}
+
+extension View {
+    func journal(_ journal: Journal) -> some View {
+        environment(\.journal, journal)
+            .font(journal.body)
+            .foregroundStyle(journal.ink)
+            .tint(journal.inkBlue)
     }
 }

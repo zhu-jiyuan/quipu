@@ -1,22 +1,92 @@
 import Foundation
 import TodoCore
 
-/// Asks OpenAI for structured answers (drafted tasks, a recap's words) and which models the key can use.
-/// The prompts and the reading of the answers live in core; this is only the requests and their envelope.
-enum OpenAIDrafter {
+final class OpenAIDrafter {
     static let defaultModel = "gpt-6-luna"
 
     struct Failure: LocalizedError {
         let message: String
-        /// The request parameter the API named, if any.
         var param: String?
         var errorDescription: String? { message }
     }
 
-    /// One request whose answer must match `schema`. `input` is the conversation, as role and content.
-    static func request(
+    var transport: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    private let store: TodoStore
+    private var recapWritings: [String: RecapPrompt.Writing] = [:]
+
+    init(store: TodoStore) {
+        self.store = store
+    }
+
+    var key: String {
+        let key = store.settings.openAIKey.trimmed
+        return key.isEmpty ? (ProcessInfo.processInfo.environment["OPENAI_API_KEY"] ?? "").trimmed : key
+    }
+
+    var model: String {
+        store.settings.openAIModel.isEmpty ? Self.defaultModel : store.settings.openAIModel
+    }
+
+    var isReady: Bool { !key.isEmpty }
+
+    func draftTasks(from text: String, revising: (drafts: [TaskDraft], change: String)? = nil) async throws -> DraftingPrompt.Reply {
+        let lists = store.state.lists.values.filter { !$0.isArchived }
+            .map { (name: $0.displayTitle, id: $0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let prompt = DraftingPrompt(now: store.now(), calendar: store.calendar, lists: lists)
+        var input = [["role": "user", "content": text]]
+        if let revising {
+            input += [["role": "assistant", "content": prompt.answer(revising.drafts)], ["role": "user", "content": revising.change]]
+        }
+        return try prompt.reply(fromJSON: try await ask(instructions: prompt.instructions, input: input, schema: ("tasks", prompt.schema)))
+    }
+
+    func writeRecap(_ prompt: RecapPrompt) async throws -> RecapPrompt.Writing {
+        let input = prompt.input
+        if let writing = recapWritings[input] { return writing }
+        let answer = try await ask(instructions: prompt.instructions, input: [["role": "user", "content": input]], schema: ("recap", prompt.schema), timeout: 300)
+        let writing = try prompt.writing(fromJSON: answer)
+        recapWritings[input] = writing
+        return writing
+    }
+
+    func models() async throws -> [String] {
+        var request = URLRequest(url: URL(string: "https://api.openai.com/v1/models")!, timeoutInterval: 30)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await transport(request)
+        let namesOfOtherPurposes = ["audio", "realtime", "live", "tts", "transcribe", "whisper", "image", "search", "embedding", "moderation"]
+        return (try Self.envelope(data, response)["data"] as? [[String: Any]] ?? [])
+            .compactMap { entry -> (id: String, created: Int)? in
+                guard let id = entry["id"] as? String else { return nil }
+                return (id, entry["created"] as? Int ?? 0)
+            }
+            .filter { model in
+                (model.id.hasPrefix("gpt-") || model.id.wholeMatch(of: #/o\d.*/#) != nil)
+                    && model.id.firstMatch(of: #/-\d{4}-\d{2}-\d{2}$/#) == nil
+                    && !namesOfOtherPurposes.contains { model.id.contains($0) }
+            }
+            .sorted { $0.created > $1.created }
+            .map(\.id)
+    }
+
+    private func ask(
+        instructions: String, input: [[String: String]], schema: (name: String, value: [String: Any]), timeout: TimeInterval = 60
+    ) async throws -> Data {
+        func send(reasoning: Bool) async throws -> Data {
+            let request = try request(instructions: instructions, input: input, schema: schema, reasoning: reasoning, timeout: timeout)
+            let (data, response) = try await transport(request)
+            return try Self.answer(from: data, response: response)
+        }
+        do {
+            return try await send(reasoning: true)
+        } catch let failure as Failure where failure.param == "reasoning.effort" {
+            return try await send(reasoning: false)
+        }
+    }
+
+    private func request(
         instructions: String, input: [[String: String]], schema: (name: String, value: [String: Any]),
-        key: String, model: String, reasoning: Bool, timeout: TimeInterval
+        reasoning: Bool, timeout: TimeInterval
     ) throws -> URLRequest {
         var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!, timeoutInterval: timeout)
         request.httpMethod = "POST"
@@ -29,15 +99,12 @@ enum OpenAIDrafter {
             "store": false,
             "text": ["format": ["type": "json_schema", "name": schema.name, "schema": schema.value, "strict": true]],
         ]
-        // Without reasoning gpt-5.4-mini put a reminder whose time had passed on today; more took longer
-        // for the same answers.
         if reasoning { body["reasoning"] = ["effort": "low"] }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
 
-    /// The JSON the model wrote, taken out of the API's envelope.
-    static func answer(from data: Data, response: URLResponse) throws -> Data {
+    private static func answer(from data: Data, response: URLResponse) throws -> Data {
         let parts = (try envelope(data, response)["output"] as? [[String: Any]] ?? [])
             .filter { $0["type"] as? String == "message" }
             .flatMap { $0["content"] as? [[String: Any]] ?? [] }
@@ -47,30 +114,6 @@ enum OpenAIDrafter {
         guard let text = parts.lazy.compactMap({ $0["type"] as? String == "output_text" ? $0["text"] as? String : nil }).first
         else { throw Failure(message: L("The answer was empty.")) }
         return Data(text.utf8)
-    }
-
-    static func modelsRequest(key: String) -> URLRequest {
-        var request = URLRequest(url: URL(string: "https://api.openai.com/v1/models")!, timeoutInterval: 30)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        return request
-    }
-
-    /// The models that write text, newest first. The list says nothing else about a model, so the
-    /// ones for sound, pictures, search and embeddings are told apart by name; dated snapshots are left out.
-    static func models(from data: Data, response: URLResponse) throws -> [String] {
-        let other = ["audio", "realtime", "live", "tts", "transcribe", "whisper", "image", "search", "embedding", "moderation"]
-        return (try envelope(data, response)["data"] as? [[String: Any]] ?? [])
-            .compactMap { entry -> (id: String, created: Int)? in
-                guard let id = entry["id"] as? String else { return nil }
-                return (id, entry["created"] as? Int ?? 0)
-            }
-            .filter { model in
-                (model.id.hasPrefix("gpt-") || model.id.wholeMatch(of: #/o\d.*/#) != nil)
-                    && model.id.firstMatch(of: #/-\d{4}-\d{2}-\d{2}$/#) == nil
-                    && !other.contains { model.id.contains($0) }
-            }
-            .sorted { $0.created > $1.created }
-            .map(\.id)
     }
 
     private static func envelope(_ data: Data, _ response: URLResponse) throws -> [String: Any] {

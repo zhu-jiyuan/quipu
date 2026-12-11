@@ -6,16 +6,19 @@ import Testing
 private let utc: Calendar = {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC")!
-    calendar.firstWeekday = 2  // Monday
+    calendar.firstWeekday = 2
     return calendar
 }()
 
-/// Monday 2026-11-02, 10:00 UTC.
 private let monday = utc.date(from: DateComponents(year: 2026, month: 11, day: 2, hour: 10))!
-private let today = Day(year: 2026, month: 11, day: 2)
+private let today = november(2)
+
+private func november(_ day: Int) -> Day { Day(year: 2026, month: 11, day: day) }
 
 private func makeStore(_ database: Database? = nil, settings: AppSettings = AppSettings()) throws -> TodoStore {
-    try TodoStore(database: database, settings: settings, now: { monday }, calendar: utc)
+    let store = try TodoStore(database: database, now: { monday }, calendar: utc)
+    store.settings = settings
+    return store
 }
 
 private func parse(_ text: String) -> TaskDraft {
@@ -23,41 +26,46 @@ private func parse(_ text: String) -> TaskDraft {
 }
 
 @Suite struct DateParserTests {
+    @Test func anImpossibleClockTimeStaysInTheTitleAndTheEveningStillCounts() {
+        let r = parse("Call mom tonight 3:75pm")
+        #expect(r.title == "Call mom 3:75pm")
+        #expect(r.reminderAt == today.date(calendar: utc, hour: 20))
+    }
+
     @Test func englishWeekdayAndTime() {
         let r = parse("Submit report by Friday 3pm")
         #expect(r.title == "Submit report")
-        #expect(r.dueDay == Day(year: 2026, month: 11, day: 6))
-        #expect(r.reminderAt == Day(year: 2026, month: 11, day: 6).date(calendar: utc, hour: 15))
+        #expect(r.dueDay == november(6))
+        #expect(r.reminderAt == november(6).date(calendar: utc, hour: 15))
     }
 
     @Test func englishTrailingTimeAndCategory() {
         let r = parse("File expenses at 6pm tomorrow #work")
         #expect(r.title == "File expenses")
-        #expect(r.dueDay == Day(year: 2026, month: 11, day: 3))
-        #expect(r.reminderAt == Day(year: 2026, month: 11, day: 3).date(calendar: utc, hour: 18))
+        #expect(r.dueDay == november(3))
+        #expect(r.reminderAt == november(3).date(calendar: utc, hour: 18))
         #expect(r.categories == ["work"])
     }
 
     @Test func chineseDayAndPeriod() {
         let r = parse("周五下午3点半交报告")
         #expect(r.title == "交报告")
-        #expect(r.dueDay == Day(year: 2026, month: 11, day: 6))
-        #expect(r.reminderAt == Day(year: 2026, month: 11, day: 6).date(calendar: utc, hour: 15, minute: 30))
+        #expect(r.dueDay == november(6))
+        #expect(r.reminderAt == november(6).date(calendar: utc, hour: 15, minute: 30))
     }
 
     @Test func chineseRelativeDays() {
-        #expect(parse("明天买菜").dueDay == Day(year: 2026, month: 11, day: 3))
+        #expect(parse("明天买菜").dueDay == november(3))
         #expect(parse("明天买菜").title == "买菜")
-        #expect(parse("后天开会").dueDay == Day(year: 2026, month: 11, day: 4))
-        #expect(parse("大后天开会").dueDay == Day(year: 2026, month: 11, day: 5))
-        #expect(parse("下周三开会").dueDay == Day(year: 2026, month: 11, day: 11))
+        #expect(parse("后天开会").dueDay == november(4))
+        #expect(parse("大后天开会").dueDay == november(5))
+        #expect(parse("下周三开会").dueDay == november(11))
         #expect(parse("今晚跑步").reminderAt == today.date(calendar: utc, hour: 20))
         #expect(parse("今晚跑步").title == "跑步")
     }
 
     @Test func chineseMonthDay() {
         #expect(parse("12月25日 买礼物").dueDay == Day(year: 2026, month: 12, day: 25))
-        // Already passed this year, so it means next year.
         #expect(parse("1月3号 体检").dueDay == Day(year: 2027, month: 1, day: 3))
     }
 
@@ -84,7 +92,7 @@ private func parse(_ text: String) -> TaskDraft {
     }
 
     @Test func timeAlreadyPassedMeansTomorrow() {
-        #expect(parse("Call 9am").dueDay == Day(year: 2026, month: 11, day: 3))
+        #expect(parse("Call 9am").dueDay == november(3))
         #expect(parse("Call 11am").dueDay == today)
     }
 
@@ -116,13 +124,13 @@ private func parse(_ text: String) -> TaskDraft {
     @Test func moreWaysToSayADay() {
         #expect(parse("交报告 12/25").dueDay == Day(year: 2026, month: 12, day: 25))
         #expect(parse("交报告 12/25").title == "交报告")
-        #expect(parse("25号交房租").dueDay == Day(year: 2026, month: 11, day: 25))
+        #expect(parse("25号交房租").dueDay == november(25))
         #expect(parse("1号交房租").dueDay == Day(year: 2026, month: 12, day: 1))
         #expect(parse("Pay rent on the 1st").dueDay == Day(year: 2026, month: 12, day: 1))
-        #expect(parse("周末去爬山").dueDay == Day(year: 2026, month: 11, day: 7))
-        #expect(parse("下周末去爬山").dueDay == Day(year: 2026, month: 11, day: 14))
-        #expect(parse("Hike this weekend").dueDay == Day(year: 2026, month: 11, day: 7))
-        #expect(parse("Report end of month").dueDay == Day(year: 2026, month: 11, day: 30))
+        #expect(parse("周末去爬山").dueDay == november(7))
+        #expect(parse("下周末去爬山").dueDay == november(14))
+        #expect(parse("Hike this weekend").dueDay == november(7))
+        #expect(parse("Report end of month").dueDay == november(30))
         #expect(parse("下个月体检").dueDay == Day(year: 2026, month: 12, day: 1))
         #expect(parse("下个月5号体检").dueDay == Day(year: 2026, month: 12, day: 5))
     }
@@ -130,6 +138,36 @@ private func parse(_ text: String) -> TaskDraft {
     @Test func beforeWordsGoWithTheDate() {
         #expect(parse("月底前交报告").title == "交报告")
         #expect(parse("下周三之前把报告交给老王").title == "把报告交给老王")
+    }
+}
+
+@Suite struct TaskDraftTests {
+    @Test func movingTheDayTakesAReminderOnThatDayAlong() {
+        let friday = november(6)
+        var draft = parse("Submit report by Friday 3pm every week")
+        draft.setDueDay(today, calendar: utc)
+        #expect(draft.dueDay == today && draft.reminderAt == today.date(calendar: utc, hour: 15))
+        #expect(draft.recurrence == .weekly)
+
+        draft.reminderAt = friday.date(calendar: utc, hour: 9)
+        draft.setDueDay(today.adding(days: 1, calendar: utc), calendar: utc)
+        #expect(draft.reminderAt == friday.date(calendar: utc, hour: 9))
+
+        draft.setDueDay(nil, calendar: utc)
+        #expect(draft.dueDay == nil && draft.reminderAt == nil && draft.recurrence == nil)
+    }
+
+    @Test func theStoreDraftsAsItsSettingsSay() throws {
+        let store = try makeStore()
+        let text = "File expenses tomorrow #work"
+        let draft = store.draft(from: text)
+        #expect(draft.title == "File expenses" && draft.dueDay == today.adding(days: 1, calendar: utc))
+        #expect(draft.spans.map(\.text) == ["tomorrow", "#work"])
+        #expect(store.draft(from: text, ignoring: ["tomorrow"]).dueDay == nil)
+        store.settings.removeDateText = false
+        #expect(store.draft(from: text).title == text)
+        store.settings.recognizeDates = false
+        #expect(store.draft(from: text) == TaskDraft(title: text))
     }
 }
 
@@ -172,19 +210,18 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(drafts[0].dueDay == today)
         #expect(drafts[0].listID == home)
         #expect(drafts[0].categories == ["bills"])
-        #expect(drafts[1].reminderAt == Day(year: 2026, month: 11, day: 3).date(calendar: utc, hour: 10))
-        #expect(drafts[1].dueDay == Day(year: 2026, month: 11, day: 3))
+        #expect(drafts[1].reminderAt == november(3).date(calendar: utc, hour: 10))
+        #expect(drafts[1].dueDay == november(3))
         #expect(drafts[1].listID == nil)
         #expect(drafts[1].steps == ["Notes"])
         #expect(drafts[1].isImportant && drafts[1].note == "Room 4")
         #expect(drafts[2].dueDay == nil && drafts[2].recurrence == nil)
     }
 
-    /// Asking for a change sends the drafts back as the model's own answer; nothing may shift on the way.
     @Test func draftsReadBackAsWritten() throws {
         let drafts = [
-            TaskDraft(title: "准备评审", dueDay: Day(year: 2026, month: 11, day: 9),
-                      reminderAt: Day(year: 2026, month: 11, day: 8).date(calendar: utc, hour: 20, minute: 30),
+            TaskDraft(title: "准备评审", dueDay: november(9),
+                      reminderAt: november(8).date(calendar: utc, hour: 20, minute: 30),
                       steps: ["做 PPT", "约会议室"], listID: home, note: "讲第三季度"),
             TaskDraft(title: "Water plants", dueDay: today, recurrence: Recurrence(unit: .week, interval: 2, weekdays: [2, 6]),
                       categories: ["home"], isImportant: true),
@@ -196,11 +233,11 @@ private func parse(_ text: String) -> TaskDraft {
 
 @Suite struct RecapTests {
     @Test func periodsRunFromTheirFirstDay() {
-        let wednesday = Day(year: 2026, month: 11, day: 4)
+        let wednesday = november(4)
         #expect(RecapPeriod.today.start(today: wednesday, calendar: utc) == wednesday)
         #expect(RecapPeriod.week.start(today: wednesday, calendar: utc) == today)
         #expect(RecapPeriod.week.start(today: today, calendar: utc) == today)
-        #expect(RecapPeriod.month.start(today: wednesday, calendar: utc) == Day(year: 2026, month: 11, day: 1))
+        #expect(RecapPeriod.month.start(today: wednesday, calendar: utc) == november(1))
         #expect(RecapPeriod.year.start(today: wednesday, calendar: utc) == Day(year: 2026, month: 1, day: 1))
     }
 
@@ -228,19 +265,19 @@ private func parse(_ text: String) -> TaskDraft {
         for (id, date) in completions { state.tasks[id]?.completedAt = date }
 
         let recap = Queries(state: state, settings: AppSettings(), today: today, calendar: utc)
-            .recap(from: Day(year: 2026, month: 11, day: 2), through: Day(year: 2026, month: 11, day: 8))
+            .recap(from: november(2), through: november(8))
         #expect(recap.tasks.map(\.title) == ["Rent", "Shop", "Bins"])
         #expect(recap.lists == [Recap.ListCount(listID: home, count: 2), Recap.ListCount(listID: inbox, count: 1)])
         #expect(recap.important == 1 && recap.steps == 1)
         #expect(recap.activeDays == 2)
-        #expect(recap.busiestDay == Day(year: 2026, month: 11, day: 3) && recap.busiestCount == 2)
+        #expect(recap.busiestDay == november(3) && recap.busiestCount == 2)
         #expect(recap.byHour[18] == 1 && recap.byHour[8] == 1 && recap.byHour[9] == 1)
         #expect(recap.earliest.map { utc.component(.hour, from: $0) } == 8 && recap.latest.map { utc.component(.hour, from: $0) } == 18)
     }
 
     @Test func comparesWithTheStretchBefore() {
-        let start = Day(year: 2026, month: 11, day: 2), end = Day(year: 2026, month: 11, day: 4)
-        #expect(RecapPeriod.comparison(for: .week, start: start, end: end, calendar: utc) == (Day(year: 2026, month: 10, day: 30), Day(year: 2026, month: 11, day: 1)))
+        let start = november(2), end = november(4)
+        #expect(RecapPeriod.comparison(for: .week, start: start, end: end, calendar: utc) == (Day(year: 2026, month: 10, day: 30), november(1)))
         #expect(RecapPeriod.comparison(for: nil, start: start, end: end, calendar: utc).start == Day(year: 2026, month: 10, day: 30))
         #expect(RecapPeriod.comparison(for: .month, start: Day(year: 2026, month: 3, day: 1), end: Day(year: 2026, month: 3, day: 31), calendar: utc)
             == (Day(year: 2026, month: 2, day: 1), Day(year: 2026, month: 2, day: 28)))
@@ -252,16 +289,15 @@ private func parse(_ text: String) -> TaskDraft {
         let list = store.createList(title: "Home")
         for index in 0..<5 { _ = store.addTask(title: "Task \(index)", to: .list(list)) }
         var state = store.state
-        // Done on Oct 30, 31, Nov 1, 2 and 4; nothing yet on Nov 5.
         let ids = state.tasks.values.sorted { $0.title < $1.title }.map(\.id)
         for (id, day) in zip(ids, [(10, 30), (10, 31), (11, 1), (11, 2), (11, 4)]) {
             state.tasks[id]?.completedAt = utc.date(from: DateComponents(year: 2026, month: day.0, day: day.1, hour: 12))!
         }
         let queries = Queries(state: state, settings: AppSettings(), today: today, calendar: utc)
-        let upToTuesday = queries.recap(from: Day(year: 2026, month: 11, day: 2), through: Day(year: 2026, month: 11, day: 3),
-                                        comparedWith: (Day(year: 2026, month: 10, day: 31), Day(year: 2026, month: 11, day: 1)))
+        let upToTuesday = queries.recap(from: november(2), through: november(3),
+                                        comparedWith: (Day(year: 2026, month: 10, day: 31), november(1)))
         #expect(upToTuesday.streak == 4 && upToTuesday.longestStreak == 1 && upToTuesday.previousCount == 2)
-        let upToThursday = queries.recap(from: Day(year: 2026, month: 10, day: 26), through: Day(year: 2026, month: 11, day: 5))
+        let upToThursday = queries.recap(from: Day(year: 2026, month: 10, day: 26), through: november(5))
         #expect(upToThursday.streak == 1 && upToThursday.longestStreak == 4)
     }
 
@@ -275,7 +311,7 @@ private func parse(_ text: String) -> TaskDraft {
         state.tasks[id]?.completedAt = utc.date(from: DateComponents(year: 2026, month: 11, day: 3, hour: 21, minute: 5))!
         state.tasks[id]?.createdAt = utc.date(from: DateComponents(year: 2026, month: 10, day: 14, hour: 9))!
         let recap = Queries(state: state, settings: AppSettings(), today: today, calendar: utc)
-            .recap(from: today, through: Day(year: 2026, month: 11, day: 8))
+            .recap(from: today, through: november(8))
         let prompt = RecapPrompt(recap: recap, state: state, calendar: utc, language: "English", periodName: "This week", listNames: [home: "Home"])
         let input = try JSONSerialization.jsonObject(with: Data(prompt.input.utf8)) as! [String: Any]
         let task = (input["tasks"] as! [[String: Any]])[0]
@@ -306,18 +342,18 @@ private func parse(_ text: String) -> TaskDraft {
     }
 
     @Test func weekdaysSkipTheWeekend() {
-        let friday = Day(year: 2026, month: 11, day: 6)
-        #expect(Recurrence.weekdaysOnly.next(after: friday, calendar: utc) == Day(year: 2026, month: 11, day: 9))
+        let friday = november(6)
+        #expect(Recurrence.weekdaysOnly.next(after: friday, calendar: utc) == november(9))
     }
 
     @Test func everyOtherWeekOnOneWeekday() {
-        let rule = Recurrence(unit: .week, interval: 2, weekdays: [2])  // Mondays
-        #expect(rule.next(after: today, calendar: utc) == Day(year: 2026, month: 11, day: 16))
+        let rule = Recurrence(unit: .week, interval: 2, weekdays: [2])
+        #expect(rule.next(after: today, calendar: utc) == november(16))
     }
 
     @Test func severalWeekdaysInOneWeek() {
-        let rule = Recurrence(unit: .week, weekdays: [2, 4])  // Mon, Wed
-        #expect(rule.next(after: today, calendar: utc) == Day(year: 2026, month: 11, day: 4))
+        let rule = Recurrence(unit: .week, weekdays: [2, 4])
+        #expect(rule.next(after: today, calendar: utc) == november(4))
     }
 }
 
@@ -386,8 +422,8 @@ private func parse(_ text: String) -> TaskDraft {
         let next = try #require(store.state.tasks.values.first { !$0.isCompleted })
         #expect(next.id != id)
         #expect(next.recurrence == .weekdaysOnly)
-        #expect(next.dueDay == Day(year: 2026, month: 11, day: 4))
-        #expect(next.reminderAt == Day(year: 2026, month: 11, day: 4).date(calendar: utc, hour: 9))
+        #expect(next.dueDay == november(4))
+        #expect(next.reminderAt == november(4).date(calendar: utc, hour: 9))
         #expect(store.state.steps(of: next.id).map(\.isCompleted) == [false])
         #expect(store.state.steps(of: id).map(\.isCompleted) == [true])
 
@@ -402,7 +438,7 @@ private func parse(_ text: String) -> TaskDraft {
         let rep = store.addTask(title: "rep every day", to: .all)!
         store.toggleCompleted([rep])
         #expect(store.state.tasks.count == 3)
-        store.toggleCompleted([plain, rep])  // rep is already done: must not spawn again
+        store.toggleCompleted([plain, rep])
         #expect(store.state.tasks.count == 3)
         #expect(store.state.tasks[plain]?.isCompleted == true)
     }
@@ -437,6 +473,65 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(store.state.lists[inbox]?.title == "Tasks")
     }
 
+    @Test func listsInMemoriesLeaveTheSmartListsAndComeBack() throws {
+        let store = try makeStore()
+        let group = store.createGroup(name: "G")
+        let list = store.createList(title: "Launch", group: group)
+        let other = store.createList(title: "Home")
+        let id = store.addTask(title: "Book the venue", to: .list(list), dueDay: today)!
+        store.toggleImportant([id])
+        store.toggleMyDay([id])
+        store.addTask(title: "Venue plants", to: .list(other))
+        let position = store.state.lists[list]!.position
+
+        store.archiveList(list)
+        let q = store.queries
+        #expect(store.state.lists(inGroup: group).isEmpty)
+        #expect(q.sidebarOrderedLists().allSatisfy { $0.id != list })
+        #expect([Container.myDay, .important, .planned].allSatisfy { q.count($0) == 0 })
+        #expect(q.count(.all) == 1)
+        #expect(q.sections(for: .list(list)).flatMap(\.tasks).map(\.id) == [id])
+        #expect(q.suggestions().flatMap(\.tasks).allSatisfy { $0.id != id })
+        #expect(q.search("venue").map(\.kind) == [.hitTasks, .hitMemories])
+        #expect(store.state.archivedLists.map(\.id) == [list])
+
+        store.restoreList(list)
+        #expect(store.state.lists[list]?.groupID == group && store.state.lists[list]?.position == position)
+        #expect(store.queries.count(.important) == 1)
+        store.undo()
+        #expect(store.state.lists[list]?.isArchived == true)
+
+        store.archiveList(store.state.inbox!.id)
+        #expect(store.state.inbox?.isArchived == false)
+    }
+
+    @Test func aListWhoseGroupWentComesBackAtTheTop() throws {
+        let store = try makeStore()
+        let group = store.createGroup(name: "G")
+        let list = store.createList(title: "L", group: group)
+        store.archiveList(list)
+        store.ungroup(group)
+        #expect(store.state.lists[list]?.groupID == nil)
+        store.restoreList(list)
+        #expect(store.state.lists(inGroup: nil).map(\.id) == [list])
+    }
+
+    @Test func stackedListsMakeAGroupFirstAmongTheGroups() throws {
+        let store = try makeStore()
+        let old = store.createGroup(name: "Old")
+        let target = store.createList(title: "Work")
+        let dragged = store.createList(title: "Home")
+        let group = store.groupLists([target, dragged, store.state.inbox!.id], name: "New group")!
+        #expect(store.state.sortedGroups.map(\.id) == [group, old])
+        #expect(store.state.lists(inGroup: group).map(\.id) == [target, dragged])
+        #expect(store.state.inbox?.groupID == nil)
+        store.undo()
+        #expect(store.state.groups[group] == nil && store.state.lists(inGroup: nil).map(\.id) == [target, dragged])
+        #expect(store.groupLists([store.state.inbox!.id], name: "x") == nil)
+        let later = store.createGroup(name: "Later")
+        #expect(store.state.sortedGroups.first?.id == later)
+    }
+
     @Test func uniqueTitlesAndUngroupKeepsLists() throws {
         let store = try makeStore()
         let a = store.createList(title: "Untitled list")
@@ -447,6 +542,85 @@ private func parse(_ text: String) -> TaskDraft {
         store.ungroup(group)
         #expect(store.state.groups.isEmpty)
         #expect(store.state.lists[a]?.groupID == nil)
+    }
+
+    @Test func listsMoveIntoAGroupWhereTheyAreDropped() throws {
+        let store = try makeStore()
+        let group = store.createGroup(name: "G")
+        let a = store.createList(title: "A", group: group)
+        let b = store.createList(title: "B", group: group)
+        let c = store.createList(title: "C")
+        store.moveList(c, toGroup: group, at: 1)
+        #expect(store.state.lists(inGroup: group).map(\.id) == [a, c, b])
+        store.moveList(a, toGroup: nil)
+        #expect(store.state.lists(inGroup: nil).map(\.id) == [a])
+        store.moveList(a, toGroup: group, at: 0)
+        #expect(store.state.lists(inGroup: group).map(\.id) == [a, c, b])
+    }
+
+    @Test func aListMovesToWhereItIsDroppedAmongTheShownLists() throws {
+        let store = try makeStore()
+        let ids = ["A", "B", "C"].map { store.createList(title: $0) }
+        store.moveList(ids[0], toGroup: nil, at: 2)
+        #expect(store.state.lists(inGroup: nil).map(\.id) == [ids[1], ids[0], ids[2]])
+        store.moveList(ids[2], toGroup: nil, at: 0)
+        #expect(store.state.lists(inGroup: nil).map(\.id) == [ids[2], ids[1], ids[0]])
+        store.moveList(ids[1], toGroup: nil, at: 1)
+        #expect(store.state.lists(inGroup: nil).map(\.id) == [ids[2], ids[1], ids[0]])
+        store.moveList(ids[2], toGroup: nil, at: 9)
+        #expect(store.state.lists(inGroup: nil).map(\.id) == [ids[1], ids[0], ids[2]])
+    }
+
+    @Test func aListStackedOnAnotherJoinsItsGroupOrMakesOne() throws {
+        let store = try makeStore()
+        let group = store.createGroup(name: "G")
+        let a = store.createList(title: "A", group: group)
+        let b = store.createList(title: "B", group: group)
+        let c = store.createList(title: "C")
+        let d = store.createList(title: "D")
+        #expect(store.stackList(c, onto: a, groupName: "New") == nil)
+        #expect(store.state.lists(inGroup: group).map(\.id) == [a, c, b])
+        #expect(store.stackList(a, onto: b, groupName: "New") == nil)
+        #expect(store.state.lists(inGroup: group).map(\.id) == [c, b, a])
+        let made = store.stackList(c, onto: d, groupName: "New")
+        #expect(made != nil && store.state.groups[made!]?.name == "New")
+        #expect(store.state.lists(inGroup: made).map(\.id) == [d, c])
+        #expect(store.stackList(d, onto: d, groupName: "x") == nil)
+    }
+
+    @Test func tasksPutIntoAContainerBelongThereInTheOrderGiven() throws {
+        let store = try makeStore()
+        let list = store.createList(title: "L")
+        let ids = ["one", "two", "three"].map { store.addTask(title: $0, to: .list(list))! }
+        store.toggleMyDay([ids[1]])
+        store.put(ids, into: .myDay)
+        #expect(store.queries.sections(for: .myDay).flatMap(\.tasks).map(\.id) == [ids[0], ids[2], ids[1]])
+        store.put(ids, into: .myDay)
+        #expect(store.queries.count(.myDay) == 3)
+
+        store.toggleImportant([ids[0]])
+        store.put(ids, into: .important)
+        #expect(ids.allSatisfy { store.state.tasks[$0]!.isImportant })
+        store.put(ids, into: .important)
+        #expect(ids.allSatisfy { store.state.tasks[$0]!.isImportant })
+
+        let other = store.createList(title: "Other")
+        store.put(ids.reversed(), into: .list(other))
+        #expect(store.queries.sections(for: .list(other)).flatMap(\.tasks).map(\.id) == ids.reversed())
+
+        store.setDueDay(Day(year: 2026, month: 12, day: 1), tasks: [ids[0]])
+        store.put(ids, into: .planned)
+        #expect(ids.map { store.state.tasks[$0]!.dueDay } == [Day(year: 2026, month: 12, day: 1), today, today])
+
+        store.toggleCompleted([ids[2]])
+        store.put(ids, into: .completed)
+        #expect(ids.allSatisfy { store.state.tasks[$0]!.isCompleted })
+        store.put(ids, into: .completed)
+        #expect(ids.allSatisfy { store.state.tasks[$0]!.isCompleted })
+
+        let before = store.state
+        store.put(ids, into: .all)
+        #expect(store.state == before)
     }
 
     @Test func groupsTakeTurnsThroughColoursAndKeepTheirLook() throws {
@@ -521,6 +695,19 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(store.queries.sections(for: .planned).map(\.kind) == [.earlier])
     }
 
+    @Test func remindersStillToComeAreTheOnesToSchedule() throws {
+        let store = try makeStore()
+        let hour = { (offset: Int) in monday.addingTimeInterval(Double(offset) * 3600) }
+        let ids = ["past", "soon", "later", "done", "away"].map { store.addTask(title: $0, to: .myDay)! }
+        for (id, offset) in zip(ids, [-1, 1, 5, 2, 3]) { store.setReminder(hour(offset), task: id) }
+        store.toggleCompleted([ids[3]])
+        let list = store.createList(title: "Old")
+        store.moveTasks([ids[4]], toList: list)
+        store.archiveList(list)
+        #expect(store.queries.pendingReminders(after: monday, limit: 60).map(\.id) == [ids[1], ids[2]])
+        #expect(store.queries.pendingReminders(after: monday, limit: 1).map(\.id) == [ids[1]])
+    }
+
     @Test func reminderAloneCountsAsPlanned() throws {
         let store = try makeStore()
         let id = store.addTask(title: "t", to: .all)!
@@ -538,6 +725,16 @@ private func parse(_ text: String) -> TaskDraft {
         store.toggleCompleted([done])
         #expect(store.queries.sections(for: .all).map(\.kind) == [.list(store.state.inbox!.id), .list(second)])
         #expect(store.queries.sections(for: .completed).map(\.kind) == [.list(first)])
+    }
+
+    @Test func aSortChosenInAllOrdersEachListsTasksAndWithoutOneTheListsOwnSortDoes() throws {
+        let store = try makeStore()
+        let list = store.createList(title: "L")
+        for title in ["b", "c", "a"] { store.addTask(title: title, to: .list(list)) }
+        store.setSort(SortOrder(type: .alphabetical, ascending: false), for: .list(list))
+        #expect(store.queries.sections(for: .all)[0].tasks.map(\.title) == ["c", "b", "a"])
+        store.setSort(SortOrder(type: .alphabetical), for: .all)
+        #expect(store.queries.sections(for: .all)[0].tasks.map(\.title) == ["a", "b", "c"])
     }
 
     @Test func searchReportsWhichFieldMatched() throws {
@@ -594,7 +791,6 @@ private func parse(_ text: String) -> TaskDraft {
     }
 }
 
-/// A class so that `deinit` can remove each test's database, which `TMPDIR` would otherwise keep.
 @Suite final class PersistenceTests {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
@@ -632,6 +828,27 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(reopened.state == expected)
     }
 
+    @Test func memoriesSurviveAReopen() throws {
+        let path = tempDatabasePath()
+        var expected: TodoState
+        let kept: ID
+        do {
+            let store = try makeStore(try Database(path: path))
+            let list = store.createList(title: "Launch")
+            store.addTask(title: "t", to: .list(list))
+            store.archiveList(list)
+            kept = store.keepRecap(#"{"title":"清单收割机"}"#)
+            store.keepRecap("{}")
+            expected = store.state
+        }
+        let reopened = try makeStore(try Database(path: path))
+        #expect(reopened.state == expected)
+        reopened.deleteKeptRecap(kept)
+        #expect(try Database(path: path).load().keptRecaps.count == 1)
+        reopened.undo()
+        #expect(try Database(path: path).load().keptRecaps[kept]?.content == #"{"title":"清单收割机"}"#)
+    }
+
     @Test func updatingAParentKeepsItsChildren() throws {
         let path = tempDatabasePath()
         do {
@@ -665,22 +882,7 @@ private func parse(_ text: String) -> TaskDraft {
         let path = tempDatabasePath()
         var handle: OpaquePointer?
         sqlite3_open(path, &handle)
-        sqlite3_exec(handle, """
-            CREATE TABLE list_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, position REAL NOT NULL,
-                is_expanded INTEGER NOT NULL);
-            CREATE TABLE lists (id TEXT PRIMARY KEY, title TEXT NOT NULL,
-                group_id TEXT REFERENCES list_groups(id) ON DELETE SET NULL, position REAL NOT NULL,
-                is_inbox INTEGER NOT NULL, theme TEXT NOT NULL, sort_type TEXT NOT NULL,
-                sort_ascending INTEGER NOT NULL, show_completed INTEGER NOT NULL, created_at REAL NOT NULL);
-            CREATE TABLE tasks (id TEXT PRIMARY KEY, list_id TEXT NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
-                title TEXT NOT NULL, note TEXT NOT NULL, is_important INTEGER NOT NULL, completed_at REAL,
-                due_day TEXT, reminder_at REAL, recurrence TEXT, committed_day TEXT, committed_order REAL NOT NULL,
-                postponed_day TEXT, categories TEXT NOT NULL, position REAL NOT NULL, created_at REAL NOT NULL);
-            CREATE TABLE steps (id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-                title TEXT NOT NULL, is_completed INTEGER NOT NULL, position REAL NOT NULL);
-            CREATE TABLE attachments (id TEXT PRIMARY KEY,
-                task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, name TEXT NOT NULL,
-                size INTEGER NOT NULL, added_at REAL NOT NULL);
+        sqlite3_exec(handle, Database.migrations[0] + """
             INSERT INTO list_groups VALUES ('g', 'Projects', 0, 1);
             INSERT INTO lists VALUES ('inbox', 'Tasks', NULL, 0, 1, 'blue', 'manual', 1, 1, 0);
             INSERT INTO lists VALUES ('work', 'Work', NULL, 1, 0, 'teal', 'manual', 1, 1, 0);
@@ -697,16 +899,36 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(state.groups["g"]?.color == .blue && state.groups["g"]?.icon == .folder)
     }
 
+    @Test func settingsAreSavedAsTheyChangeAndReadBack() throws {
+        let file = directory.appendingPathComponent("settings.json")
+        let store = try TodoStore(settingsFile: file)
+        #expect(store.settings == AppSettings())
+        store.settings.badge = .never
+        store.setSort(SortOrder(type: .dueDate), for: .important)
+        #expect(try TodoStore(settingsFile: file).settings == store.settings)
+        #expect(store.settings.smartSort["important"]?.type == .dueDate)
+    }
+
     @Test func settingsFromAnOlderVersionKeepDefaults() throws {
         let data = Data(#"{"playCompletionSound": false, "somethingRemoved": 1}"#.utf8)
-        let settings = try JSONDecoder().decode(AppSettings.self, from: data)
+        let settings = try AppSettings(json: data)
         #expect(settings.playCompletionSound == false)
         #expect(settings.addNewTasksOnTop == true)
         #expect(settings.hiddenSmartLists == ["completed"])
+        var changed = AppSettings()
+        changed.smartSort["important"] = SortOrder(type: .dueDate, ascending: false)
+        changed.hiddenSmartLists = ["all"]
+        changed.badge = .never
+        #expect(try AppSettings(json: changed.json) == changed)
     }
 }
 
 @Suite struct ThemeFileTests {
+    @Test func aThemeThatIsNotThereIsReportedOnTheLineThatNamesIt() {
+        let issue = AppearanceConfig.missingTheme(in: "# look\nfont-size = 14\ntheme = Nite\n")
+        #expect(issue == ConfigIssue(line: 3, text: "theme = Nite", problem: .missingTheme))
+    }
+
     @Test func ghosttyThemeKeepsItsColoursOnPlainPaper() {
         let (theme, issues) = Theme.parse("""
             # Solarized-ish
@@ -742,6 +964,18 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(issues[4].problem == .invalidBool)
         #expect(theme.cursorColor == Theme().cursorColor)
         #expect(theme.paperSize == 16)
+    }
+
+    @Test func stickerGridIsJournalLaidOutAsAGrid() {
+        let (grid, issues) = Theme.parse(BuiltInTheme.stickerGrid.text)
+        var journal = Theme.parse(BuiltInTheme.journal.text).0
+        #expect(issues.isEmpty)
+        #expect(journal.sidebar == .rows && journal.checkbox == .circle)
+        journal.sidebar = .grid
+        journal.checkbox = .sticker
+        #expect(grid == journal)
+        let (_, bad) = Theme.parse("sidebar = tiles\ncheckbox = square")
+        #expect(bad.map(\.line) == [1, 2])
     }
 
     @Test func builtInThemesParseCleanly() {
@@ -797,15 +1031,18 @@ private func parse(_ text: String) -> TaskDraft {
 
     @Test func listsTakeStickerColoursInTurn() throws {
         let store = try makeStore()
+        let next = store.nextSticker
         let a = store.createList(title: "A")
         let b = store.createList(title: "B")
         let c = store.createList(title: "C", sticker: Sticker(.star, .coral))
         #expect(store.state.inbox?.sticker == Sticker(.square, .blue))
-        #expect(store.state.lists[a]?.sticker.color != store.state.lists[b]?.sticker.color)
+        #expect(store.state.lists[a]?.sticker == next)
+        let (first, second) = (store.state.lists[a]!.sticker, store.state.lists[b]!.sticker)
+        #expect(first.color != second.color && first.shape != second.shape)
         #expect(store.state.lists[c]?.sticker == Sticker(.star, .coral))
         store.setSticker(Sticker(.cloud, .sage), list: a)
         #expect(store.state.lists[a]?.sticker == Sticker(.cloud, .sage))
         store.undo()
-        #expect(store.state.lists[a]?.sticker.shape == .circle)
+        #expect(store.state.lists[a]?.sticker == next)
     }
 }

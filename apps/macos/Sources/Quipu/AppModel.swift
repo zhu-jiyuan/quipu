@@ -3,11 +3,13 @@ import Observation
 import SwiftUI
 import TodoCore
 
-/// View state that sits on top of the document: what is selected, searched and focused.
 @Observable
 final class AppModel {
     let store: TodoStore
+    let drafter: OpenAIDrafter
+    let attachments: AttachmentFiles
     let dataDirectory: URL
+    private let stage: Stage
 
     var selection: Container = .myDay {
         didSet { if selection != oldValue { selectedTasks = [] ; search = "" } }
@@ -16,41 +18,40 @@ final class AppModel {
     var search = ""
     var showSuggestions = false
     var showSidebar = true
-    var showRecap = false
-    var stayInFront = false
+    var showMemories = false
+    var shownMemory: Memory?
+    var stayInFront = false {
+        didSet { mainWindow?.level = stayInFront ? .floating : .normal }
+    }
 
-    /// Bumped by menu commands. Views watch these to move keyboard focus.
     var focusAddTask = 0
     var focusSearch = 0
 
-    var renamingList: ID?
-    /// The group whose card for its name, colour and icon is open.
-    var editingGroup: ID?
-    var makingGroup = false
-    /// Set while the new-list card is open in the sidebar; holds the group the list will go into.
-    var newListGroup: ID??
+    var editing: SidebarItem?
+    var drafting: SidebarDraft?
+    @ObservationIgnored private(set) var dragging: Dragged?
+    private(set) var sidebarDrop: SidebarDrop?
+    @ObservationIgnored private var sidebarDropRow: String?
+    @ObservationIgnored var springOpen: Task<Void, Never>?
 
-    /// Tasks just ticked off: they look done but stay where they are for a moment, so the tick can be
-    /// seen and a mistaken click taken back with another.
     private(set) var completing: Set<ID> = []
-    /// A task the task pane should scroll to, such as one just added.
     var revealTask: ID?
-    /// The note at the bottom of the window after a deletion, with a way to take it back.
     private(set) var toast: Toast?
 
     struct Toast: Identifiable {
         let id = UUID()
         let message: String
-        /// The document right after the change. Once it moves on, Undo would undo something else.
         let state: TodoState
     }
 
-    /// Updated on day change, so everything date-derived re-renders at midnight.
     private(set) var currentDay: Day
 
-    init(store: TodoStore, dataDirectory: URL) {
+    init(store: TodoStore, dataDirectory: URL, stage: Stage) {
         self.store = store
+        self.drafter = OpenAIDrafter(store: store)
+        self.attachments = AttachmentFiles(root: dataDirectory.appendingPathComponent("attachments"), store: store)
         self.dataDirectory = dataDirectory
+        self.stage = stage
         self.currentDay = store.today
         NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
             self?.refreshDay()
@@ -58,7 +59,7 @@ final class AppModel {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.refreshDay()
         }
-        cleanOrphanedAttachments()
+        attachments.removeOrphans()
     }
 
     private func refreshDay() { currentDay = store.today }
@@ -68,70 +69,112 @@ final class AppModel {
         return store.queries
     }
 
-    /// Clicking a sidebar row always shows that list, even if it is already selected behind a search.
     func open(_ container: Container) {
         selection = container
         search = ""
     }
 
     var isSearching: Bool {
-        !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !search.isBlank
     }
 
-    /// The detail pane follows a single selection.
     var detailTask: TodoTask? {
         guard selectedTasks.count == 1, let id = selectedTasks.first else { return nil }
         return store.state.tasks[id]
     }
 
-    // MARK: Actions that need UI around them
-
     func title(of container: Container) -> String {
-        switch container {
-        case .myDay: return L("My Day")
-        case .important: return L("Important")
-        case .planned: return L("Planned")
-        case .all: return L("All")
-        case .completed: return L("Completed")
-        case .list(let id): return store.state.lists[id].map(displayTitle) ?? ""
-        }
+        if case .list(let id) = container { return store.state.lists[id]?.displayTitle ?? "" }
+        return SmartList.of(container)?.title ?? ""
     }
 
-    func displayTitle(_ list: TaskList) -> String {
-        list.isInbox ? L("Tasks") : list.title
-    }
-
-    /// Opens the new-list card, where the list gets its name and sticker.
     func newList(group: ID? = nil) {
         showSidebar = true
-        newListGroup = .some(group)
-    }
-
-    func createList(title: String, sticker: Sticker) {
-        guard case .some(let group) = newListGroup else { return }
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let id = store.createList(title: trimmed, group: group, sticker: sticker)
-        newListGroup = nil
-        selection = .list(id)
+        editing = nil
+        if let group { store.setGroupExpanded(group, true) }
+        drafting = .list(group: group)
     }
 
     func newGroup() {
-        makingGroup = true
+        showSidebar = true
+        editing = nil
+        drafting = .group
+    }
+
+    func finishDraft(_ draft: SidebarDraft, named name: String, sticker: Sticker?, open: Bool) {
+        if drafting == draft { drafting = nil }
+        guard !name.isBlank else { return }
+        switch draft {
+        case .list(let group):
+            let id = store.createList(title: name.trimmed, group: group, sticker: sticker)
+            if open {
+                self.open(.list(id))
+                focusAddTask += 1
+            }
+        case .group:
+            store.createGroup(name: name.trimmed)
+        }
+    }
+
+    func edit(_ item: SidebarItem) {
+        showSidebar = true
+        drafting = nil
+        editing = item
+    }
+
+    func isEditing(_ item: SidebarItem) -> Binding<Bool> {
+        Binding(get: { self.editing == item }, set: { if !$0, self.editing == item { self.editing = nil } })
+    }
+
+    func beginDrag(_ dragged: Dragged) -> String {
+        dragging = dragged
+        return dragged.payload
+    }
+
+    func showDrop(_ drop: SidebarDrop?, from row: String) {
+        if let drop {
+            sidebarDropRow = row
+            if sidebarDrop != drop { sidebarDrop = drop }
+        } else if sidebarDropRow == row {
+            sidebarDropRow = nil
+            sidebarDrop = nil
+        }
+    }
+
+    func drop(_ dragged: Dragged, on drop: SidebarDrop) {
+        dragging = nil
+        switch (drop, dragged) {
+        case (.ontoList(let container), .tasks(let ids)):
+            let done = queries.count(.completed)
+            store.put(ids, into: container)
+            if queries.count(.completed) > done { playCompletionSound() }
+        case (.intoGroup(let group), .list(let id)):
+            store.moveList(id, toGroup: group)
+        case (.insert(let group, let index), .list(let id)):
+            store.moveList(id, toGroup: group, at: index)
+        case (.stack(let target), .list(let id)):
+            if let group = store.stackList(id, onto: target, groupName: L("Untitled group")) { edit(.group(group)) }
+        default:
+            break
+        }
+    }
+
+    func groupAlone(_ id: ID) {
+        if let group = store.groupLists([id], name: L("Untitled group")) { edit(.group(group)) }
     }
 
     func toggleCompleted(_ ids: [ID]) {
-        let completes = ids.compactMap { store.state.tasks[$0] }.contains { !$0.isCompleted }
         completing.subtract(ids)
-        store.toggleCompleted(ids)
-        if completes { playCompletionSound() }
+        if store.toggleCompleted(ids) { playCompletionSound() }
     }
 
-    /// A click on a task's circle: ticks it now and moves it to the completed ones a moment later.
     func tickOff(_ id: ID) {
         guard let task = store.state.tasks[id] else { return }
         if completing.remove(id) != nil { return }
-        guard !task.isCompleted else { return store.toggleCompleted([id]) }
+        guard !task.isCompleted else {
+            store.toggleCompleted([id])
+            return
+        }
         completing.insert(id)
         playCompletionSound()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
@@ -158,9 +201,11 @@ final class AppModel {
 
     func dismissToast() { toast = nil }
 
-    /// Called on every document change: a toast's Undo only makes sense until something else changes.
     func documentChanged() {
         if let toast, toast.state != store.state { self.toast = nil }
+        let existing = selectedTasks.filter { store.state.tasks[$0] != nil }
+        if existing != selectedTasks { selectedTasks = existing }
+        if case .list(let id) = selection, store.state.lists[id] == nil { selection = .myDay }
     }
 
     func undoFromToast() {
@@ -168,7 +213,6 @@ final class AppModel {
         store.undo()
     }
 
-    /// `ids` default to the current selection, which is what menu commands act on.
     func deleteTasks(_ ids: [ID]? = nil) {
         let ids = ids ?? Array(selectedTasks)
         guard !ids.isEmpty else { return }
@@ -184,6 +228,18 @@ final class AppModel {
             self.store.deleteTasks(ids)
             self.showToast(done)
         }
+    }
+
+    func showMemory(_ memory: Memory? = nil) {
+        shownMemory = memory
+        showMemories = true
+    }
+
+    func archiveList(_ id: ID) {
+        guard let list = store.state.lists[id], !list.isInbox else { return }
+        if selection == .list(id) { selection = .myDay }
+        store.archiveList(id)
+        showToast(L("Put “%@” away in Memories", list.title))
     }
 
     func deleteList(_ id: ID) {
@@ -215,163 +271,8 @@ final class AppModel {
         }
     }
 
-    // MARK: Undo routing
-
-    /// ⌘Z belongs to the text being edited while it has something to undo, and to the document otherwise.
-    func undo() {
-        if let manager = textUndoManager, manager.canUndo { manager.undo() } else { store.undo() }
-    }
-
-    func redo() {
-        if let manager = textUndoManager, manager.canRedo { manager.redo() } else { store.redo() }
-    }
-
-    private var textUndoManager: UndoManager? {
-        (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager
-    }
-
-    /// ⌘⌫ deletes tasks, except inside a text field, where it keeps its usual meaning.
-    func deleteCommand() {
-        if let text = NSApp.keyWindow?.firstResponder as? NSTextView {
-            text.deleteToBeginningOfLine(nil)
-        } else {
-            deleteTasks()
-        }
-    }
-
-    // MARK: Attachments
-
-    func attachmentURL(_ attachment: Attachment) -> URL {
-        attachmentsRoot.appendingPathComponent(attachment.id).appendingPathComponent(attachment.name)
-    }
-
-    private var attachmentsRoot: URL { dataDirectory.appendingPathComponent("attachments") }
-
-    func attach(_ urls: [URL], to taskID: ID) {
-        for url in urls {
-            let id = newID()
-            let folder = attachmentsRoot.appendingPathComponent(id)
-            do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                let destination = folder.appendingPathComponent(url.lastPathComponent)
-                try FileManager.default.copyItem(at: url, to: destination)
-                let size = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                store.addAttachment(Attachment(id: id, taskID: taskID, name: url.lastPathComponent, size: Int64(size)))
-            } catch {
-                try? FileManager.default.removeItem(at: folder)
-                store.lastError = error.localizedDescription
-            }
-        }
-    }
-
-    /// Files outlive their rows so that undo can restore a deleted attachment; this reclaims them
-    /// at the next launch, once the undo history is gone.
-    private func cleanOrphanedAttachments() {
-        let folders = (try? FileManager.default.contentsOfDirectory(atPath: attachmentsRoot.path)) ?? []
-        for folder in folders where store.state.attachments[folder] == nil {
-            try? FileManager.default.removeItem(at: attachmentsRoot.appendingPathComponent(folder))
-        }
-    }
-
-    // MARK: AI drafting
-
-    /// How a request reaches the AI service. The self-test swaps in canned answers.
-    var aiTransport: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
-
-    /// The key from settings, else `OPENAI_API_KEY`, so a development run needs no typing.
-    var openAIKey: String {
-        let key = store.settings.openAIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard key.isEmpty else { return key }
-        return (ProcessInfo.processInfo.environment["OPENAI_API_KEY"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var openAIModel: String {
-        store.settings.openAIModel.isEmpty ? OpenAIDrafter.defaultModel : store.settings.openAIModel
-    }
-
-    var canDraftWithAI: Bool { !openAIKey.isEmpty }
-
-    private func ask(
-        instructions: String, input: [[String: String]], schema: (name: String, value: [String: Any]), timeout: TimeInterval = 60
-    ) async throws -> Data {
-        func send(reasoning: Bool) async throws -> Data {
-            let request = try OpenAIDrafter.request(
-                instructions: instructions, input: input, schema: schema,
-                key: openAIKey, model: openAIModel, reasoning: reasoning, timeout: timeout
-            )
-            let (data, response) = try await aiTransport(request)
-            return try OpenAIDrafter.answer(from: data, response: response)
-        }
-        do {
-            return try await send(reasoning: true)
-        } catch let failure as OpenAIDrafter.Failure where failure.param == "reasoning.effort" {
-            // Models that do not reason refuse the setting.
-            return try await send(reasoning: false)
-        }
-    }
-
-    /// Reads `text` into drafts, or with `revising`, asks for a change to drafts read from it: they go
-    /// back as the model's own earlier answer, followed by the change.
-    func draftTasks(from text: String, revising: (drafts: [TaskDraft], change: String)? = nil) async throws -> DraftingPrompt.Reply {
-        let lists = store.state.lists.values
-            .map { (name: displayTitle($0), id: $0.id) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let prompt = DraftingPrompt(now: store.now(), calendar: store.calendar, lists: lists)
-        var input = [["role": "user", "content": text]]
-        if let revising {
-            input += [["role": "assistant", "content": prompt.answer(revising.drafts)], ["role": "user", "content": revising.change]]
-        }
-        return try prompt.reply(fromJSON: try await ask(instructions: prompt.instructions, input: input, schema: ("tasks", prompt.schema)))
-    }
-
-    /// A recap's words, kept for each set of tasks, so going back to a period asks nothing again.
-    @ObservationIgnored private var recapWritings: [String: RecapPrompt.Writing] = [:]
-
-    func writeRecap(_ prompt: RecapPrompt) async throws -> RecapPrompt.Writing {
-        let input = prompt.input
-        if let writing = recapWritings[input] { return writing }
-        // A year of tasks with their notes is a long read.
-        let answer = try await ask(instructions: prompt.instructions, input: [["role": "user", "content": input]], schema: ("recap", prompt.schema), timeout: 300)
-        let writing = try prompt.writing(fromJSON: answer)
-        recapWritings[input] = writing
-        return writing
-    }
-
-    func openAIModels() async throws -> [String] {
-        let (data, response) = try await aiTransport(OpenAIDrafter.modelsRequest(key: openAIKey))
-        return try OpenAIDrafter.models(from: data, response: response)
-    }
-
-    // MARK: AppSettings file
-
-    private var settingsURL: URL { dataDirectory.appendingPathComponent("settings.json") }
-
-    func saveSettings() {
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(store.settings).write(to: settingsURL, options: .atomic)
-        } catch {
-            store.lastError = error.localizedDescription
-        }
-    }
-
-    static func loadSettings(from directory: URL) -> AppSettings {
-        let url = directory.appendingPathComponent("settings.json")
-        guard let data = try? Data(contentsOf: url),
-              let settings = try? JSONDecoder().decode(AppSettings.self, from: data) else { return AppSettings() }
-        return settings
-    }
-
-    // MARK: Window
-
     var mainWindow: NSWindow? {
         NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }
-    }
-
-    func toggleStayInFront() {
-        stayInFront.toggle()
-        mainWindow?.level = stayInFront ? .floating : .normal
     }
 
     func setMinified(_ minified: Bool) {
@@ -385,11 +286,8 @@ final class AppModel {
     }
 
     func bringToFront() {
-        NSApp.activate(ignoringOtherApps: true)
-        mainWindow?.makeKeyAndOrderFront(nil)
+        stage.show(mainWindow)
     }
-
-    // MARK: Print
 
     func printCurrentList() {
         let lines = queries.sections(for: selection)

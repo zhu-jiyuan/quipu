@@ -1,11 +1,8 @@
-// Draws the app icon: a hand counting the knots on a hanging cord, as people kept records before writing.
-// Ink lines over a clay circle on paper. Usage: swift make-icon.swift OUT.iconset
 import AppKit
 
 let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
-// On a 1024 canvas with y pointing down, as in the design file. Each line runs smoothly through its points.
 let cord: [CGPoint] = [
     (628, 40), (628, 180), (628, 229), (636, 323), (674, 340), (706, 306), (680, 266), (632, 285), (615, 321),
     (624, 376), (628, 399), (636, 493), (674, 510), (706, 476), (680, 436), (632, 455), (615, 491), (624, 546),
@@ -25,7 +22,6 @@ func color(_ hex: UInt32) -> CGColor {
     )
 }
 
-/// Catmull-Rom through every point, written as cubic Béziers.
 func smooth(_ points: [CGPoint]) -> CGPath {
     let p = [points[0]] + points + [points[points.count - 1]]
     let path = CGMutablePath()

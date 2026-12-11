@@ -1,0 +1,24 @@
+import TodoCore
+
+struct SmartList {
+    let container: Container
+    let title: String
+    let icon: String
+    let color: Sticker.Color
+
+    static let all = [
+        SmartList(container: .myDay, title: L("My Day"), icon: "sun.max", color: .butter),
+        SmartList(container: .important, title: L("Important"), icon: "star", color: .pink),
+        SmartList(container: .planned, title: L("Planned"), icon: "calendar", color: .blue),
+        SmartList(container: .all, title: L("All"), icon: "infinity", color: .coral),
+        SmartList(container: .completed, title: L("Completed"), icon: "checkmark", color: .sage),
+    ]
+
+    static func of(_ container: Container) -> SmartList? {
+        all.first { $0.container == container }
+    }
+}
+
+extension TaskList {
+    var displayTitle: String { isInbox ? L("Tasks") : title }
+}

@@ -1,5 +1,4 @@
 #!/bin/sh
-# Builds build/Quipu.app. Run through `mise run macos:build`, which selects Xcode's toolchain.
 set -eu
 cd "$(dirname "$0")/.."
 

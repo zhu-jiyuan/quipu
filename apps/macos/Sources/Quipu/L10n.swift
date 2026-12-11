@@ -1,6 +1,5 @@
 import Foundation
 
-/// English text is the key; only Simplified Chinese needs a table. The app follows the system language.
 let usesChinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
 
 func L(_ english: String) -> String {
@@ -12,7 +11,6 @@ func L(_ english: String, _ args: CVarArg...) -> String {
 }
 
 private let chinese: [String: String] = [
-    // Smart lists and sections
     "My Day": "我的一天",
     "Important": "重要",
     "Planned": "计划内",
@@ -37,13 +35,10 @@ private let chinese: [String: String] = [
     "Results for: %@": "“%@”的搜索结果",
     "No results for: %@": "没有找到“%@”",
 
-    // Sidebar
     "Search": "搜索",
     "New list": "新建列表",
     "New group": "新建分组",
     "Untitled list": "无标题列表",
-    "Rename list": "重命名列表",
-    "Rename group": "重命名分组",
     "Duplicate list": "复制列表",
     "Delete list": "删除列表",
     "Ungroup lists": "取消分组",
@@ -51,7 +46,6 @@ private let chinese: [String: String] = [
     "Remove from group": "从分组中移除",
     "copy": "副本",
 
-    // Task pane
     "Add a task": "添加任务",
     "Add a task due today": "添加今天到期的任务",
     "What will you focus on today?": "今天要专注做什么?",
@@ -74,17 +68,14 @@ private let chinese: [String: String] = [
     "Theme": "主题",
     "Print list": "打印列表",
     "List options": "列表选项",
-    "Suggestions": "建议",
     "Show suggestions": "显示建议",
     "Hide suggestions": "隐藏建议",
-    "Filter": "筛选",
     "Good morning": "早上好",
     "Good afternoon": "下午好",
     "Good evening": "晚上好",
     "Here are some suggestions for what to focus on today": "这些是今天可以专注的建议",
     "Tasks you may not have had a chance to finish show up here.": "你没来得及完成的任务会显示在这里。",
 
-    // Empty states
     "Get things done, every day. Tasks you add here clear out overnight.": "每天完成该做的事。这里的任务过了今天就会清空。",
     "Try starring some tasks to see them here.": "给任务加上星标后,就会显示在这里。",
     "Tasks with due dates or reminders show up here.": "有到期日或提醒的任务会显示在这里。",
@@ -93,7 +84,6 @@ private let chinese: [String: String] = [
     "Nothing here yet. Add a task below.": "这里还没有内容。在下方添加任务吧。",
     "An error stopped that change from being saved: %@": "出错了,这次修改没有保存:%@",
 
-    // Task actions
     "Add to My Day": "添加到“我的一天”",
     "Added to My Day ": "已添加到“我的一天”",
     "Remove from My Day": "从“我的一天”移除",
@@ -113,16 +103,16 @@ private let chinese: [String: String] = [
     "Copy task": "复制任务",
     "Delete task": "删除任务",
     "Delete %d tasks": "删除 %d 个任务",
-    "Rename task": "重命名任务",
     "Cancel": "取消",
     "Delete": "删除",
     "Save": "保存",
     "Done": "完成",
+    "DONE": "已完成",
+    "QUIPU · RECAP": "QUIPU · 回忆专用章",
     "“%@” will be permanently deleted.": "“%@”将被永久删除。",
     "%d tasks will be permanently deleted.": "%d 个任务将被永久删除。",
     "“%@” and all its tasks will be permanently deleted.": "“%@”及其所有任务将被永久删除。",
 
-    // Detail pane
     "Add step": "添加步骤",
     "Next step": "下一步",
     "Promote to task": "提升为任务",
@@ -163,7 +153,6 @@ private let chinese: [String: String] = [
     "Hide detail view": "隐藏详情",
     "Due %@": "%@ 到期",
 
-    // Menus
     "New Task": "新建任务",
     "New List": "新建列表",
     "New Group": "新建分组",
@@ -173,14 +162,12 @@ private let chinese: [String: String] = [
     "Add to My Day / Remove": "添加到/移出“我的一天”",
     "Toggle Completed": "切换完成状态",
     "Toggle Important": "切换重要标记",
-    "Rename List": "重命名列表",
     "Hide or Show Completed Tasks": "隐藏/显示已完成的任务",
     "Toggle Suggestions": "显示/隐藏建议",
     "Toggle Sidebar": "显示/隐藏侧边栏",
     "Normal View": "标准视图",
     "Minified View": "精简视图",
     "Stay in Front": "保持在最前",
-    "Quick Add": "快速添加",
     "Quick add…": "快速添加…",
     "Open Quipu": "打开 Quipu",
     "Quit": "退出",
@@ -188,7 +175,6 @@ private let chinese: [String: String] = [
     "Redo": "重做",
     "What would you like to do?": "想做点什么?",
 
-    // Settings
     "General": "通用",
     "Lists": "列表",
     "Add new tasks to the top": "将新任务添加到顶部",
@@ -207,13 +193,10 @@ private let chinese: [String: String] = [
     "Hide list when empty": "列表为空时隐藏",
     "Auto populate tasks in My Day": "自动将到期任务加入“我的一天”",
     "Quick add shortcut: ⌃⌥Space": "快速添加快捷键:⌃⌥空格",
-    "Task added": "任务已添加",
     "Complete": "完成",
     "Snooze": "稍后提醒",
     "Reminder": "提醒",
 
-    // Journal look: stickers and themes
-    "Index": "目录",
     "Try another word.": "换个词试试。",
     "Close": "关闭",
     "Keep “%@” as text": "把“%@”当作普通文字",
@@ -238,10 +221,33 @@ private let chinese: [String: String] = [
     "Added “%@”": "已添加“%@”",
     "Changed by AI": "AI 改过",
 
-    // Recap
     "Recap": "回忆",
-    "Recap…": "回忆…",
-    "Recap: what was done, as a receipt to print (⌘⇧P)": "回忆：把做过的事打印成一张小票（⌘⇧P）",
+    "Memories": "回忆",
+    "Memories…": "回忆…",
+    "Memories (⌘⇧P)": "回忆（⌘⇧P）",
+    "Make a receipt": "做一张小票",
+    "Keep in Memories": "收进回忆",
+    "Kept in Memories": "已收进回忆",
+    "Only kept receipts stay; looking keeps nothing.": "只是看看不会存，点“收进回忆”才留下。",
+    "By when each came in, the latest first.": "按收进来的时间排，新的在上面。",
+    "Memories keep what was done. Make a receipt of a stretch of days, or put a finished list away from its right-click menu.": "回忆里收着做完的事：打一张小票，或者从列表的右键菜单把做完的列表收进来。",
+    "No tasks": "没有任务",
+    "%d tasks, all done": "%d 项全部完成",
+    "%d tasks, %d not done": "%d 项 · %d 项没做完",
+    "Put away %@": "%@收进来",
+    "Kept %@": "%@收进回忆",
+    "Delete this receipt": "删除这张小票",
+    "Delete…": "删除…",
+    "Receipt deleted. ⌘Z brings it back.": "小票已删除，⌘Z 可以找回。",
+    "Was in “%@”": "原来在“%@”",
+    "In Memories a list can only be read. Put it back to change it; it returns where it was.": "在回忆里只能看；要改就放回侧边栏，它会回到原来的位置。",
+    "Back to the sidebar": "放回侧边栏",
+    "“%@” is back in “%@”": "“%@”已放回“%@”",
+    "“%@” is back in the sidebar": "“%@”已放回侧边栏",
+    "Put away in Memories": "收进回忆",
+    "Put “%@” away in Memories": "已收进回忆“%@”",
+    "In Memories": "回忆里",
+    "%@ · in Memories": "%@ · 在回忆里",
     "This month": "这个月",
     "This year": "今年",
     "From": "从",
@@ -346,8 +352,6 @@ private let chinese: [String: String] = [
     "Deleted %d tasks": "已删除 %d 个任务",
     "Done %d/%d": "完成 %d/%d",
     "List name": "列表名称",
-    "Stick it": "贴上",
-    "Sticker": "贴纸",
     "Circle": "圆",
     "Square": "方",
     "Heart": "心",
@@ -358,12 +362,28 @@ private let chinese: [String: String] = [
     "e.g. Projects": "比如：项目",
     "Colour": "颜色",
     "Icon": "图标",
-    "Colour and icon…": "颜色和图标…",
     "Changes show at once": "改动马上生效",
     "Revert": "还原",
-    "Fold": "收起",
-    "Unfold": "展开",
-    "Drag lists here": "把列表拖到这里",
+    "Edit…": "编辑…",
+    "Edit list…": "编辑列表…",
+    "Edit List…": "编辑列表…",
+    "Group name": "分组名称",
+    "Shape": "形状",
+    "Show hidden smart lists": "显示已隐藏的智能列表",
+    "More": "更多",
+    "New list, or drop one": "新列表，或拖进来",
+    "New list (⌘L)": "新建列表（⌘L）",
+    "Into “%@”": "放进“%@”",
+    "Stack to make a group": "叠上去，成一组",
+    "Untitled group": "新分组",
+    "New group…": "新分组…",
+    "Pick a sticker": "换一张贴纸",
+    "Sticker Grid": "贴纸格",
+    "Drag here": "拖进来",
+    "Return adds it": "回车添加",
+    "New list in this group": "在这个分组里新建列表",
+    "Hide from sidebar": "从侧边栏隐藏",
+    "New task": "新建任务",
     "Just a folder": "只要文件夹",
     "Work": "工作",
     "Home": "家",

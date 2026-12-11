@@ -1,13 +1,11 @@
 import Foundation
 
-/// Asking a language model for a recap's words: what to tell it, the period's figures and every task
-/// done in it, steps and notes included, the JSON shape to answer in, and how to read it back.
 public struct RecapPrompt {
     public enum Tone: String, CaseIterable, Sendable {
         case proud, humble, poetic, wry
     }
 
-    public struct Voice: Equatable, Sendable {
+    public struct Voice: Equatable, Sendable, Decodable {
         public var titles: [String]
         public var comments: [String]
         public var captions: [String]
@@ -27,9 +25,7 @@ public struct RecapPrompt {
     public var recap: Recap
     public var state: TodoState
     public var calendar: Calendar
-    /// The language to write in, in English: "Simplified Chinese".
     public var language: String
-    /// How the period is called on the receipt, such as "This week".
     public var periodName: String
     public var listNames: [ID: String]
 
@@ -60,7 +56,6 @@ public struct RecapPrompt {
         """
     }
 
-    /// A strict JSON Schema: every key required, nothing extra, so the answer always decodes.
     public var schema: [String: Any] {
         let strings: [String: Any] = ["type": "array", "items": ["type": "string"]]
         let voice: [String: Any] = [
@@ -84,17 +79,8 @@ public struct RecapPrompt {
         ]
     }
 
-    private func format(_ pattern: String, _ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = pattern
-        return formatter.string(from: date)
-    }
-
-    /// The figures and every task, numbered from 1 so picks can name them. Empty fields are left out.
     public var input: String {
+        let moment = DateFormatter(pattern: "yyyy-MM-dd EEE HH:mm", calendar: calendar)
         var figures: [String: Any] = [
             "done": recap.tasks.count,
             "important": recap.important,
@@ -106,23 +92,21 @@ public struct RecapPrompt {
         ]
         if let previous = recap.previousCount { figures["done_in_the_period_before"] = previous }
         if let day = recap.busiestDay {
-            figures["busiest_day"] = format("yyyy-MM-dd EEE", day.date(calendar: calendar, hour: 12))
+            figures["busiest_day"] = DateFormatter(pattern: "yyyy-MM-dd EEE", calendar: calendar).string(from: day.date(calendar: calendar, hour: 12))
             figures["busiest_day_done"] = recap.busiestCount
         }
-        if let busiest = recap.byHour.indices.max(by: { recap.byHour[$0] < recap.byHour[$1] }), recap.byHour[busiest] > 0 {
-            figures["busiest_hour"] = String(format: "%02d:00", busiest)
-        }
-        if let earliest = recap.earliest { figures["earliest_finish"] = format("yyyy-MM-dd EEE HH:mm", earliest) }
-        if let latest = recap.latest { figures["latest_finish"] = format("yyyy-MM-dd EEE HH:mm", latest) }
+        if let busiest = recap.busiestHour { figures["busiest_hour"] = String(format: "%02d:00", busiest) }
+        if let earliest = recap.earliest { figures["earliest_finish"] = moment.string(from: earliest) }
+        if let latest = recap.latest { figures["latest_finish"] = moment.string(from: latest) }
 
         let tasks = recap.tasks.enumerated().map { index, task -> [String: Any] in
             var item: [String: Any] = [
                 "n": index + 1,
                 "title": task.title,
                 "list": listNames[task.listID] ?? "",
-                "done": format("yyyy-MM-dd EEE HH:mm", task.completedAt!),
-                "added": format("yyyy-MM-dd", task.createdAt),
-                "waited_days": calendar.dateComponents([.day], from: calendar.startOfDay(for: task.createdAt), to: calendar.startOfDay(for: task.completedAt!)).day ?? 0,
+                "done": moment.string(from: task.completedAt!),
+                "added": Day(task.createdAt, calendar: calendar).description,
+                "waited_days": task.waitedDays(calendar: calendar) ?? 0,
             ]
             if task.isImportant { item["important"] = true }
             if let due = task.dueDay {
@@ -132,8 +116,7 @@ public struct RecapPrompt {
             if task.recurrence != nil { item["repeats"] = true }
             let steps = state.steps(of: task.id)
             if !steps.isEmpty { item["steps"] = steps.map { ["title": $0.title, "done": $0.isCompleted] } }
-            let note = task.note.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !note.isEmpty { item["note"] = note }
+            if !task.note.isBlank { item["note"] = task.note.trimmed }
             if !task.categories.isEmpty { item["tags"] = task.categories }
             return item
         }
@@ -147,11 +130,6 @@ public struct RecapPrompt {
     }
 
     private struct Answer: Decodable {
-        struct Voice: Decodable {
-            let titles: [String]
-            let comments: [String]
-            let captions: [String]
-        }
         struct Pick: Decodable {
             let n: Int
             let reason: String
@@ -161,10 +139,9 @@ public struct RecapPrompt {
         let keywords: [String]
     }
 
-    /// Reads the model's answer. Empty lines go; a pick that names no task is dropped.
     public func writing(fromJSON data: Data) throws -> Writing {
         let answer = try JSONDecoder().decode(Answer.self, from: data)
-        let clean = { (lines: [String]) in lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
+        let clean = { (lines: [String]) in lines.map(\.trimmed).filter { !$0.isEmpty } }
         var voices: [Tone: Voice] = [:]
         for (key, voice) in answer.voices {
             guard let tone = Tone(rawValue: key) else { continue }
@@ -175,7 +152,7 @@ public struct RecapPrompt {
             guard recap.tasks.indices.contains(pick.n - 1) else { return nil }
             let id = recap.tasks[pick.n - 1].id
             guard seen.insert(id).inserted else { return nil }
-            return Pick(taskID: id, reason: pick.reason.trimmingCharacters(in: .whitespacesAndNewlines))
+            return Pick(taskID: id, reason: pick.reason.trimmed)
         }
         return Writing(voices: voices, picks: picks, keywords: clean(answer.keywords).map { $0.hasPrefix("#") ? String($0.dropFirst()) : $0 })
     }

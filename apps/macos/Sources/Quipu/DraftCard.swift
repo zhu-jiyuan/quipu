@@ -1,8 +1,6 @@
 import SwiftUI
 import TodoCore
 
-/// A draft as the card edits it. Steps keep their identity while they are typed, inserted and
-/// removed, and AI's latest changes stay marked until the person edits them.
 struct DraftItem: Identifiable {
     enum Field { case title, day, reminder, repeats, list, important, note }
 
@@ -13,11 +11,9 @@ struct DraftItem: Identifiable {
     }
 
     var id = UUID()
-    /// Everything but the steps, which are in `steps`.
     var draft: TaskDraft
     var steps: [Step]
     var changed: Set<Field> = []
-    /// Made by AI's last change, not just changed by it.
     var isNew = false
 
     init(_ draft: TaskDraft) {
@@ -28,16 +24,14 @@ struct DraftItem: Identifiable {
 
     var task: TaskDraft {
         var task = draft
-        task.steps = steps.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        task.steps = steps.map(\.text.trimmed).filter { !$0.isEmpty }
         return task
     }
 
-    /// AI's answer to a change, marked where it differs from the drafts it was asked to change.
     static func marked(_ drafts: [TaskDraft], from old: [DraftItem]) -> [DraftItem] {
         var unmatched = old
         return drafts.enumerated().map { index, draft in
             var item = DraftItem(draft)
-            // The same title, or else the same place when nothing was added or taken away.
             let match = unmatched.firstIndex { $0.draft.title == draft.title }
                 ?? (drafts.count == old.count ? unmatched.firstIndex { $0.id == old[index].id } : nil)
             guard let match else {
@@ -55,7 +49,7 @@ struct DraftItem: Identifiable {
             ]
             item.changed = Set(differs.filter(\.1).map(\.0))
             var oldSteps = before.task.steps
-            var oldIDs = before.steps.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map(\.id)
+            var oldIDs = before.steps.filter { !$0.text.isBlank }.map(\.id)
             for index in item.steps.indices {
                 if let same = oldSteps.firstIndex(of: item.steps[index].text) {
                     oldSteps.remove(at: same)
@@ -69,66 +63,59 @@ struct DraftItem: Identifiable {
     }
 }
 
-/// What AI made of the add field's text while the person looks it over, edits it and asks for changes.
-/// Each answer is a version, so a change that went wrong can be taken back.
 @Observable
 final class Drafting {
     struct Version {
-        /// The text it was read from.
         var source: String
         var items: [DraftItem]
-        /// What AI said it changed.
         var summary = ""
     }
 
     private(set) var versions: [Version] = []
-    /// What is being asked, while a request runs.
     private(set) var asking: String?
     private(set) var failure: String?
-    /// The change being typed for AI.
     var change = ""
-    @ObservationIgnored private let model: AppModel
+    @ObservationIgnored private let drafter: OpenAIDrafter
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var again: (() -> Void)?
 
-    init(model: AppModel) {
-        self.model = model
+    init(drafter: OpenAIDrafter) {
+        self.drafter = drafter
     }
 
     var current: Version? { versions.last }
 
-    /// The person's own edits change the version on screen; only AI's answers make new ones.
     var items: [DraftItem] {
         get { versions.last?.items ?? [] }
         set { if !versions.isEmpty { versions[versions.count - 1].items = newValue } }
     }
 
     func read(_ text: String) {
-        ask(L("Reading your text…")) { model in
-            let reply = try await model.draftTasks(from: text)
+        ask(L("Reading your text…")) { [drafter] in
+            let reply = try await drafter.draftTasks(from: text)
             guard !reply.drafts.isEmpty else { throw OpenAIDrafter.Failure(message: L("Found nothing to add.")) }
             return Version(source: text, items: reply.drafts.map(DraftItem.init))
         }
     }
 
     func revise(_ change: String) {
-        let change = change.trimmingCharacters(in: .whitespacesAndNewlines)
+        let change = change.trimmed
         guard let current, asking == nil, !change.isEmpty else { return }
-        ask(L("Making your change…")) { [weak self] model in
-            let reply = try await model.draftTasks(from: current.source, revising: (current.items.map(\.task), change))
-            if self?.change.trimmingCharacters(in: .whitespacesAndNewlines) == change { self?.change = "" }
+        ask(L("Making your change…")) { [weak self, drafter] in
+            let reply = try await drafter.draftTasks(from: current.source, revising: (current.items.map(\.task), change))
+            if self?.change.trimmed == change { self?.change = "" }
             return Version(source: current.source, items: DraftItem.marked(reply.drafts, from: current.items), summary: reply.summary)
         }
     }
 
-    private func ask(_ what: String, _ work: @escaping (AppModel) async throws -> Version) {
+    private func ask(_ what: String, _ work: @escaping () async throws -> Version) {
         request?.cancel()
         asking = what
         failure = nil
         again = { [weak self] in self?.ask(what, work) }
-        request = Task { @MainActor [model] in
+        request = Task { @MainActor in
             do {
-                let version = try await work(model)
+                let version = try await work()
                 guard !Task.isCancelled else { return }
                 versions.append(version)
             } catch {
@@ -139,7 +126,6 @@ final class Drafting {
         }
     }
 
-    /// Stops the request; the drafts on screen stay.
     func cancel() {
         request?.cancel()
         request = nil
@@ -163,10 +149,9 @@ final class Drafting {
         items.removeAll { $0.id == id }
     }
 
-    /// A step left empty goes, as in a list.
     func dropEmptyStep(_ id: DraftItem.Step.ID) {
         guard let index = items.firstIndex(where: { $0.steps.contains { $0.id == id } }) else { return }
-        items[index].steps.removeAll { $0.id == id && $0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+        items[index].steps.removeAll { $0.id == id && $0.text.isBlank }
     }
 }
 
@@ -174,11 +159,9 @@ enum DraftFocus: Hashable {
     case title(DraftItem.ID), step(DraftItem.Step.ID), note(DraftItem.ID), change
 }
 
-/// The drafts above the add field: edit any of them in place, or tell AI what to change.
 struct DraftCard: View {
     @Bindable var model: AppModel
     @Bindable var drafting: Drafting
-    /// The add field's text now, to tell when the drafts came from something else.
     let text: String
     let add: () -> Void
     let readAgain: () -> Void
@@ -282,7 +265,6 @@ struct DraftCard: View {
                 .font(journal.title(15))
                 .foregroundStyle(journal.ink)
             if busy {
-                // Esc reaches this wherever the focus is, even with the drafts disabled.
                 Button(L("Esc to cancel"), action: cancel)
                     .buttonStyle(.plain)
                     .keyboardShortcut(.cancelAction)
@@ -301,7 +283,6 @@ struct DraftCard: View {
             Button(action: close) { Image(systemName: "xmark") }
                 .buttonStyle(.plain)
                 .help(L("Close"))
-                .testID("task-drafts-close")
         }
         .font(journal.small)
         .foregroundStyle(journal.muted)
@@ -344,7 +325,7 @@ struct DraftCard: View {
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(journal.inkBlue))
                 }
                 .buttonStyle(PressableStyle())
-                .disabled(busy || drafting.change.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(busy || drafting.change.isBlank)
                 .help(L("Send to AI"))
             }
             .padding(.leading, 10)
@@ -372,7 +353,6 @@ struct DraftCard: View {
     }
 }
 
-/// One draft: its title, day and facts, steps and note, each editable where it is.
 private struct DraftBlock: View {
     let model: AppModel
     let drafting: Drafting
@@ -383,7 +363,6 @@ private struct DraftBlock: View {
     let add: () -> Void
     @State private var noteOpen = false
     @State private var showPicker = false
-    @State private var picked = Date()
     @Environment(\.journal) private var journal
 
     private var draft: TaskDraft { item.draft }
@@ -419,7 +398,6 @@ private struct DraftBlock: View {
                     .buttonStyle(PressableStyle())
                     .marked(item.changed.contains(.important))
                     .help(L("Mark as important"))
-                    .testID("draft-star-\(index)")
                     if removable {
                         Button { drafting.remove(item.id) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
                             .buttonStyle(.plain)
@@ -451,12 +429,10 @@ private struct DraftBlock: View {
                             .focused(focus, equals: .note(item.id))
                             .onExitCommand(perform: leave)
                             .marked(item.changed.contains(.note))
-                            .testID("draft-note-\(index)", value: draft.note)
                     }
                 }
                 HStack(spacing: 14) {
                     Button { insertStep(after: item.steps.last?.id) } label: { Label(L("Step"), systemImage: "plus") }
-                        .testID("draft-add-step-\(index)")
                     if draft.note.isEmpty, !noteOpen {
                         Button {
                             noteOpen = true
@@ -485,10 +461,7 @@ private struct DraftBlock: View {
                 Button(L("Today")) { setDay(today) }
                 Button(L("Tomorrow")) { setDay(today.adding(days: 1)) }
                 Button(L("Next week")) { setDay(DateText.nextWeek(from: today)) }
-                Button(L("Pick a date")) {
-                    picked = (draft.dueDay ?? today).date(hour: 12)
-                    showPicker = true
-                }
+                Button(L("Pick a date")) { showPicker = true }
                 if draft.dueDay != nil {
                     Divider()
                     Button(L("Remove due date")) { setDay(nil) }
@@ -502,20 +475,7 @@ private struct DraftBlock: View {
             .fixedSize()
             .marked(item.changed.contains(.day))
             .help(L("Change the day"))
-            .testID("draft-day-\(index)")
-            .popover(isPresented: $showPicker) {
-                VStack(spacing: 8) {
-                    DatePicker("", selection: $picked, displayedComponents: .date)
-                        .datePickerStyle(.graphical)
-                        .labelsHidden()
-                    Button(L("Save")) {
-                        setDay(Day(picked))
-                        showPicker = false
-                    }
-                    .keyboardShortcut(.defaultAction)
-                }
-                .padding()
-            }
+            .datePopover(isPresented: $showPicker, from: (draft.dueDay ?? today).date(hour: 12)) { setDay(Day($0)) }
             if let reminder = draft.reminderAt {
                 Label(DateText.reminder(reminder, today: today), systemImage: "bell").marked(item.changed.contains(.reminder))
             }
@@ -525,7 +485,7 @@ private struct DraftBlock: View {
             if let list = draft.listID.flatMap({ model.store.state.lists[$0] }) {
                 HStack(spacing: 4) {
                     StickerShape(kind: list.sticker.shape).fill(journal.sticker(list.sticker.color)).frame(width: 9, height: 9)
-                    Text(model.displayTitle(list))
+                    Text(list.displayTitle)
                 }
                 .marked(item.changed.contains(.list))
             }
@@ -536,8 +496,6 @@ private struct DraftBlock: View {
         .lineLimit(1)
     }
 
-    // MARK: Editing
-
     private func edit(clearing field: DraftItem.Field? = nil, _ change: (inout DraftItem) -> Void) {
         drafting.edit(item.id) { item in
             change(&item)
@@ -545,7 +503,6 @@ private struct DraftBlock: View {
         }
     }
 
-    /// Read from the session, not from `item`, so a binding outliving its draft reads nothing stale.
     private func text(_ path: WritableKeyPath<DraftItem, String>, clearing field: DraftItem.Field) -> Binding<String> {
         let id = item.id
         return Binding(
@@ -581,9 +538,8 @@ private struct DraftBlock: View {
         edit { $0.steps.removeAll { $0.id == stepID } }
     }
 
-    /// Return starts the next step; on an empty one it ends the list, as in a checklist.
     private func submitStep(_ stepID: DraftItem.Step.ID) {
-        if item.steps.first(where: { $0.id == stepID })?.text.trimmingCharacters(in: .whitespaces).isEmpty == true {
+        if item.steps.first(where: { $0.id == stepID })?.text.isBlank == true {
             removeStep(stepID)
             leave()
         } else {
@@ -601,26 +557,14 @@ private struct DraftBlock: View {
         model.focusAddTask += 1
     }
 
-    /// A reminder on the draft's day moves with it; without a day there is nothing to remind or repeat on.
     private func setDay(_ day: Day?) {
-        let calendar = model.store.calendar
         edit { item in
-            if let reminder = item.draft.reminderAt {
-                if let day, item.draft.dueDay == Day(reminder, calendar: calendar) {
-                    let time = calendar.dateComponents([.hour, .minute], from: reminder)
-                    item.draft.reminderAt = day.date(calendar: calendar, hour: time.hour ?? 9, minute: time.minute ?? 0)
-                } else if day == nil {
-                    item.draft.reminderAt = nil
-                }
-            }
-            if day == nil { item.draft.recurrence = nil }
-            item.draft.dueDay = day
+            item.draft.setDueDay(day, calendar: model.store.calendar)
             item.changed.subtract([.day, .reminder, .repeats])
         }
     }
 }
 
-/// Where the drafts will be, while AI reads.
 private struct Skeleton: View {
     @State private var dim = false
     @Environment(\.journal) private var journal
@@ -647,7 +591,6 @@ private struct Skeleton: View {
 }
 
 private extension View {
-    /// AI's tint on what its last change touched.
     func marked(_ isOn: Bool) -> some View {
         modifier(Marked(isOn: isOn))
     }

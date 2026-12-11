@@ -55,10 +55,7 @@ struct SettingsView: View {
     private var lists: some View {
         Form {
             Section(L("Show lists")) {
-                smartToggle("important", L("Important"))
-                smartToggle("planned", L("Planned"))
-                smartToggle("all", L("All"))
-                smartToggle("completed", L("Completed"))
+                ForEach(SmartList.all.dropFirst(), id: \.container) { smartToggle($0.container.smartKey ?? "", $0.title) }
                 Toggle(L("Hide list when empty"), isOn: $store.settings.hideEmptySmartLists)
             }
             Section(L("My Day")) {
@@ -82,8 +79,6 @@ struct SettingsView: View {
     }
 }
 
-/// Themes are files: pick one here, or edit the files with any editor and watch the window follow.
-/// The key, and a model from those the key can use.
 private struct AISettings: View {
     let model: AppModel
     @State private var models: [String] = []
@@ -98,7 +93,7 @@ private struct AISettings: View {
                 Text(String(format: L("Default (%@)"), OpenAIDrafter.defaultModel)).tag("")
                 ForEach(choices, id: \.self) { Text($0).tag($0) }
             }
-            .disabled(!model.canDraftWithAI)
+            .disabled(!model.drafter.isReady)
             if let failure {
                 Text(failure).font(.caption).foregroundStyle(journal.alert)
             }
@@ -106,10 +101,9 @@ private struct AISettings: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .task(id: model.openAIKey) { await loadModels() }
+        .task(id: model.drafter.key) { await loadModels() }
     }
 
-    /// The chosen model stays listed when the list cannot be fetched.
     private var choices: [String] {
         let chosen = model.store.settings.openAIModel
         return chosen.isEmpty || models.contains(chosen) ? models : [chosen] + models
@@ -117,15 +111,14 @@ private struct AISettings: View {
 
     private func loadModels() async {
         failure = nil
-        guard model.canDraftWithAI else {
+        guard model.drafter.isReady else {
             models = []
             return
         }
-        // Waits for a key being typed to settle.
         try? await Task.sleep(for: .milliseconds(400))
         guard !Task.isCancelled else { return }
         do {
-            models = try await model.openAIModels()
+            models = try await model.drafter.models()
         } catch {
             if !Task.isCancelled { failure = error.localizedDescription }
         }
@@ -193,7 +186,6 @@ private struct AppearanceSettings: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(journal.sticker(.butter), in: RoundedRectangle(cornerRadius: 4))
-                    .testID("theme-issue")
                 }
             }
             .padding(20)
@@ -244,7 +236,7 @@ private struct ThemeCard: View {
                 .environment(\.journal, preview)
                 .frame(height: 66)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-                Text(entry.name).fontWeight(.medium).lineLimit(1)
+                Text(entry.isBuiltIn ? L(entry.name) : entry.name).fontWeight(.medium).lineLimit(1)
                 Text(L(entry.isBuiltIn ? "Built-in" : "Theme file"))
                     .font(journal.small)
                     .foregroundStyle(journal.muted)
@@ -262,6 +254,5 @@ private struct ThemeCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isCurrent ? .isSelected : [])
-        .testID("theme-\(entry.name)")
     }
 }

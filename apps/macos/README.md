@@ -33,10 +33,24 @@ directory. With none there, `OPENAI_API_KEY` from the environment is used: for d
 from the list Settings fetches for the key; models that do not reason are asked without the effort
 setting.
 
-## Recap
+## Memories (回忆)
 
-⌘⇧P, or the receipt at the foot of the sidebar, looks back over a period: today, this week, this
-month, this year or any two days. A little printer feeds out a receipt in the current theme: a title
+⌘⇧P, or 回忆 beside the date at the top of the sidebar, opens what has been kept: receipts and
+finished lists, by month, the latest first, with the one picked shown beside them. Making a receipt is
+one way to keep something; putting a finished list away is the other.
+
+- A list goes into 回忆 from its right-click menu, or from its header once every task in it is done.
+  It leaves the sidebar, and its tasks leave My Day, the smart lists, the suggestions, the badge and
+  the reminders. Search still finds them, under 回忆里, and recaps still count them. In 回忆 a list
+  can only be read; Back to the sidebar returns it where it was, to its group if that is still there.
+  The inbox stays. Putting away and taking back can both be undone.
+- Make a receipt (below) and Keep in Memories keeps it as it was printed, words and all; it does not
+  change when its tasks do. Looking keeps nothing.
+
+## Making a receipt
+
+Make a receipt, in 回忆, looks back over a period: today, this week, this month, this year or any two
+days. A little printer feeds out a receipt in the current theme: a title
 for the period, a note from the cashier, the total against the period before, picks, totals by list,
 a chart, the streak, the earliest and latest finish. The stamp comes down and stickers fly; with
 Reduce Motion on, it is all there at once.
@@ -53,12 +67,31 @@ time of their own, so they count with their task.
 
 ## Lists and groups
 
-Every list has a sticker, a shape in one of the five sticker colours (right-click it to change them).
-A group is a folder sticker in a colour with an icon on it: click the folder, or right-click the group,
-to change its name, colour and icon on a card; picks show at once and Revert takes them back. The lists
-in a group hang from a rail in its colour; folded, their colours peek out of the folder as sheets and
-the number is what is left to do in them. The current list wears a strip of tape in its own colour,
-and the row under the pointer is shaded in pencil.
+Every list has a sticker, a shape in one of the five sticker colours; a group is a folder sticker in a
+colour with an icon on it. One rule per gesture:
+
+- Click a list to open it; click anywhere on a group's row to fold or unfold it.
+- The blank sticker after the lists, the dashed outline of the sticker a new list will get, makes a
+  list (⌘L). Under the pointer a group's header shows a small one for a list in that group, and an
+  empty group holds only its blank sticker. The new list is named in a row where it will live; a click
+  on its sticker picks another. Return makes it and opens it ready for its first task; Escape drops it;
+  clicking elsewhere makes it too. Shapes and colours come in turn.
+- A list dropped onto the middle of another makes a group of the two, named on the group's card that
+  opens with it. Onto a list in a group it joins that group. ⇧⌘L, a right click below the rows, or a
+  list's Move list to › New group… make a group too. A new group goes first among the groups.
+- Edit… opens a card by the row for the name, colour and shape (a group: icon). Picks show at once;
+  Revert, or Escape, puts it back.
+- Under the pointer, ⋯ takes the place of the count and opens the same menu as a right click. A right
+  click below the rows makes a list or a group, or brings back hidden smart lists.
+- Dragging a list shows what a drop would do: near a row's top or bottom edge it goes before or after
+  that row, in or out of a group; onto a group's row it goes in, lighting up the whole group, and a
+  folded one opens if the drag stays. Tasks go onto a list to move there, or onto My Day, Important,
+  Planned or Completed to do what that list means; anywhere else they are refused.
+
+A group is a little stack of paper in its colour with its lists on the top sheet; folded, its lists'
+stickers lie fanned out and the number is what is left to do in them. The current list wears a strip of
+tape in its own colour, and the row under the pointer is shaded in pencil. Today's date heads the
+sidebar.
 
 ## Themes
 
@@ -84,27 +117,40 @@ This app adds its own keys:
 - `paper = grid|dot|ruled|plain` and `paper-size`
 - `paper-line-color` and `paper-margin-color`
 - `stickers = true|false` and `sticker-border`
+- `sidebar = rows|grid`: a row for each list, or stickers in a grid like an album page, smart lists as
+  stamps and groups as pockets
+- `checkbox = circle|sticker`: tick tasks in circles, or with their list's sticker
 
-A Ghostty theme has none of these keys, so it gets plain paper and flat stickers. The built-in themes
-are Journal and Notebook Paper; a file with the same name replaces one. Settings › Appearance picks a
+A theme changes only the look; what each click and drag does is the same in all of them. A Ghostty
+theme has none of these keys, so it gets plain paper, flat stickers, rows and circles. The built-in
+themes are Journal, Sticker Grid (贴纸格: Journal laid out as a grid) and Notebook Paper; a file with
+the same name replaces one. Settings › Appearance picks a
 theme, duplicates the current one into the folder, and lists any line that was skipped and why.
 
 The end-to-end test is compiled into debug builds only. It posts mouse and key events to the app's own
-window, so it needs no system permissions, but a window does appear while it runs.
+window, so it needs no system permissions; its windows are clear and it never takes the focus, so a run
+shows nothing on screen.
 
 ## Layout
 
 ```
 Sources/Quipu
+  App, ContentView      Where the app is put together; the window's three panes
+  AppCommands           The menu bar
   AppModel              Selection and focus on top of the store
   TaskField             The add field, which tints the words the date parser read
-  OpenAIDrafter         The requests that draft tasks from a text and change them
+  OpenAIDrafter         The requests that draft tasks from a text, change them and word a recap
   DraftCard             The drafts to edit, or to have AI change, before adding
   *View, TaskRow        Sidebar | task pane | detail or suggestions
-  RecapView, Receipt    The recap: its printer and motion, the receipt, the picture to share, printing
-  SystemServices        Notifications, ⌃⌥Space quick add, Dock badge
+  Sidebar*, SmartList   The sidebar: rows and what both layouts share, the grid layout, cards, drops
+  MemoriesView          回忆: kept receipts and lists put away
+  RecapView, Receipt    Making a receipt: its printer and motion, the receipt, the picture, printing
+  Reminders, QuickAdd   Notifications; the ⌃⌥Space panel
+  AttachmentFiles       The copies of attached files in the data directory
+  DateText, DatePopover How a day, a time and a repeat read; the pop-up that picks a date
+  Stage                 How windows come forward; the self-test swaps it to stay unseen
   ThemeStore, Journal   Theme and config files, hot reload; paper and sticker views
-  SelfTest              Debug-only end-to-end driver
+  SelfTest*, TestID     Debug-only end-to-end test: runner, driver, scenarios; control names
 Resources/Info.plist    App bundle metadata
 scripts/                Bundle building, icon drawing, self-test runner
 ```
@@ -121,4 +167,4 @@ scripts/                Bundle building, icon drawing, self-test runner
 | ⌘⇧E | Rename list | ⌘⇧D | Hide or show completed |
 | ⌘1 / ⌘2 | Normal / minified view | ⌘⌥0 | Toggle suggestions |
 | ⌃⌥Space | Quick add, system-wide | ⌘P | Print list |
-| ⌘↩ | Draft tasks from the add field's text with AI | ⌘⇧P | Recap: print what was done |
+| ⌘↩ | Draft tasks from the add field's text with AI | ⌘⇧P | 回忆: kept receipts and finished lists |
