@@ -5,6 +5,7 @@ struct SettingsView: View {
     let model: AppModel
     @Bindable var store: TodoStore
     let themes: ThemeStore
+    @Environment(\.journal) private var journal
 
     init(model: AppModel, themes: ThemeStore) {
         self.model = model
@@ -24,6 +25,7 @@ struct SettingsView: View {
 
     private var general: some View {
         Form {
+            if let cloud = model.cloud { CloudSettings(cloud: cloud) }
             Section {
                 Toggle(L("Add new tasks to the top"), isOn: $store.settings.addNewTasksOnTop)
                 Toggle(L("Move starred tasks to the top"), isOn: $store.settings.moveStarredToTop)
@@ -47,6 +49,16 @@ struct SettingsView: View {
                 }
                 Toggle(L("Show menu bar icon"), isOn: $store.settings.showMenuBarIcon)
                 Text(L("Quick add shortcut: ⌃⌥Space")).foregroundStyle(.secondary)
+            }
+            if let updater = model.updater {
+                Section(L("Updates")) {
+                    LabeledContent(L("Version"), value: updater.version.description)
+                    Toggle(L("Check for updates automatically"), isOn: $store.settings.checkForUpdates)
+                        .testID("settings-update-check")
+                    Text(L("Once a day, Quipu asks GitHub whether a newer version is out. Nothing about you or your tasks is sent."))
+                        .font(.caption)
+                        .foregroundStyle(journal.muted)
+                }
             }
         }
         .formStyle(.grouped)

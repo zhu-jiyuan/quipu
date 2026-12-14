@@ -231,6 +231,75 @@ private func parse(_ text: String) -> TaskDraft {
     }
 }
 
+@Suite struct ReleaseTests {
+    private func release(tag: String = "v1.4.0", body: String = #"" Faster sync.\r\n""#, assets: String) -> Release? {
+        Release(json: Data("""
+            {"tag_name": "\(tag)", "name": "Quipu", "body": \(body), "draft": false, "prerelease": false,
+             "html_url": "https://github.com/someone/quipu/releases/tag/\(tag)", "assets": [\(assets)]}
+            """.utf8))
+    }
+
+    private let zip = #"""
+        {"name": "Quipu-1.4.0.zip", "browser_download_url": "https://github.com/someone/quipu/releases/download/v1.4.0/Quipu-1.4.0.zip",
+         "digest": "sha256:ab12", "size": 4096, "state": "uploaded"}
+        """#
+
+    @Test func versionsCompareNumberByNumber() {
+        let v = { AppVersion($0)! }
+        #expect(v("1.10.0") > v("1.9.9"))
+        #expect(v("v1.2") == v("1.2.0"))
+        #expect(v("2") > v("1.99"))
+        #expect(v("v1.02").description == "1.2")
+        for text in ["", "v", "1..2", "1.2.", "1.2-beta", "+1", "1.٢", "v 1"] {
+            #expect(AppVersion(text) == nil, "read \(text)")
+        }
+    }
+
+    @Test func theLatestReleaseIsReadFromGitHubsAnswer() throws {
+        #expect(Release.latest(of: "someone/quipu")?.absoluteString == "https://api.github.com/repos/someone/quipu/releases/latest")
+        let checksums = #"{"name": "checksums.txt", "browser_download_url": "https://example.com/c", "digest": null}"#
+        let found = try #require(release(assets: checksums + "," + zip))
+        #expect(found.version == AppVersion("1.4.0"))
+        #expect(found.notes == "Faster sync.")
+        #expect(found.page.absoluteString == "https://github.com/someone/quipu/releases/tag/v1.4.0")
+        #expect(found.download?.url.lastPathComponent == "Quipu-1.4.0.zip")
+        #expect(found.download?.isFile(withSHA256: "ab12") == true)
+        #expect(found.download?.isFile(withSHA256: "ab13") == false)
+        #expect(found.isNewer(than: AppVersion("1.3.9")!))
+        #expect(!found.isNewer(than: AppVersion("1.4")!) && !found.isNewer(than: AppVersion("2.0.0")!))
+    }
+
+    @Test func whatGitHubLeavesOutIsLeftOut() throws {
+        let bare = try #require(release(body: "null", assets: ""))
+        #expect(bare.notes == "" && bare.download == nil)
+        let unhashed = try #require(release(assets: zip.replacingOccurrences(of: #""sha256:ab12""#, with: "null")))
+        #expect(unhashed.download == nil)
+        #expect(release(tag: "nightly", assets: zip) == nil)
+        #expect(Release(json: Data(#"{"message": "Not Found"}"#.utf8)) == nil)
+    }
+
+    @Test func onlyANewerBuildOfThisAppIsAnUpdate() throws {
+        let found = try #require(release(assets: zip))
+        let running = AppVersion("1.3.0")!
+        #expect(found.isUpdate(bundleID: "me.quipu.app", version: "1.4.0", for: "me.quipu.app", running: running))
+        #expect(!found.isUpdate(bundleID: "com.other.app", version: "1.4.0", for: "me.quipu.app", running: running))
+        #expect(!found.isUpdate(bundleID: "me.quipu.app", version: "1.3.5", for: "me.quipu.app", running: running))
+        #expect(!found.isUpdate(bundleID: nil, version: nil, for: "me.quipu.app", running: running))
+        #expect(!found.isUpdate(bundleID: "me.quipu.app", version: "1.4.0", for: "me.quipu.app", running: AppVersion("1.4.0")!))
+    }
+
+    @Test func theAutomaticCheckIsDueOnceADay() throws {
+        var settings = AppSettings()
+        #expect(settings.isUpdateCheckDue(today: today))
+        settings.lastUpdateCheck = today
+        #expect(!settings.isUpdateCheckDue(today: today))
+        #expect(settings.isUpdateCheckDue(today: november(3)))
+        #expect(try AppSettings(json: settings.json) == settings)
+        settings.checkForUpdates = false
+        #expect(!settings.isUpdateCheckDue(today: november(3)))
+    }
+}
+
 @Suite struct RecapTests {
     @Test func periodsRunFromTheirFirstDay() {
         let wednesday = november(4)

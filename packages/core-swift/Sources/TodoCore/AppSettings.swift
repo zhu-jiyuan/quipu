@@ -26,8 +26,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var plannedFilter = PlannedFilter.all
     public var openAIKey = ""
     public var openAIModel = ""
+    public var checkForUpdates = true
+    public var lastUpdateCheck: Day?
 
     public init() {}
+
+    public func isUpdateCheckDue(today: Day) -> Bool {
+        checkForUpdates && lastUpdateCheck != today
+    }
 
     public init(json: Data) throws {
         var values = try JSONSerialization.jsonObject(with: AppSettings().json) as! [String: Any]

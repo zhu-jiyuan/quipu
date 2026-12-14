@@ -39,18 +39,27 @@ struct ContentView: View {
         .overlay(alignment: .bottom) { errorBanner }
         .overlay(alignment: .bottom) { toast }
         .sheet(isPresented: $model.showMemories) { MemoriesSheet(model: model).journal(journal) }
+        .sheet(isPresented: showsUpdate) { model.updater.map { UpdateSheet(updater: $0).journal(journal) } }
         .onChange(of: model.store.state) {
             services.sync()
             model.documentChanged()
         }
         .onChange(of: model.store.settings.badge) { services.sync() }
-        .onChange(of: model.currentDay) { services.sync() }
+        .onChange(of: model.currentDay) {
+            services.sync()
+            model.updater?.checkIfDue()
+        }
         .onAppear {
             services.sync()
+            model.updater?.checkIfDue()
             #if DEBUG
             SelfTest.runIfRequested(model: model, quickAdd: services.quickAdd)
             #endif
         }
+    }
+
+    private var showsUpdate: Binding<Bool> {
+        Binding(get: { model.updater?.notice != nil }, set: { if !$0 { model.updater?.dismiss() } })
     }
 
     private var toast: some View {

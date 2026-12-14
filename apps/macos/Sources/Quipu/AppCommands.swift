@@ -10,6 +10,14 @@ struct AppCommands: Commands {
     private var editedText: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            if let updater = model.updater {
+                Button(L("Check for Updates…")) {
+                    model.bringToFront()
+                    updater.checkNow()
+                }
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button(L("New Task")) {
                 model.bringToFront()

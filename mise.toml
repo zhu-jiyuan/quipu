@@ -50,7 +50,7 @@ dir = "apps/macos"
 run = 'open -n "build/Quipu.app" --args --data-dir "$PWD/build/demo-data" --seed-demo'
 
 [tasks."macos:dev"]
-description = "Run a debug build with sample data in build/demo-data; OPENAI_API_KEY from mise.local.toml"
+description = "Run a debug build with sample data in build/demo-data; OPENAI_API_KEY and QUIPU_SYNC_SERVER from mise.local.toml"
 dir = "apps/macos"
 run = 'swift build --product Quipu && "$(swift build --show-bin-path)/Quipu" --data-dir "$PWD/build/demo-data" --seed-demo'
 

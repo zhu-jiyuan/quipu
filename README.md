@@ -3,7 +3,9 @@
 Named after the quipu, the knotted cords the Inca kept records with.
 
 A to-do app that recreates the behaviour of Microsoft To Do: My Day and its suggestions, smart lists,
-steps, reminders, repeating tasks and natural-language dates. It keeps everything locally. It is an
+steps, reminders, repeating tasks and natural-language dates. It keeps everything locally and needs no
+account; signing in with GitHub, by invitation, also keeps lists and tasks the same on every Mac through a
+sync server, which has a repository of its own. It is an
 independent project, not affiliated with Microsoft, and contains none of Microsoft's code, images or sounds.
 
 ## Repository
@@ -33,6 +35,13 @@ mise run macos:run
 | `mise run rea -- <command>` | Runs the REA CLI through `pnpm dlx` |
 
 Tasks are named `<project>:<action>`. See each project's README for its own.
+
+## Releases
+
+Pushing a tag such as `v1.2.0` builds the macOS app on GitHub Actions and publishes it as a GitHub
+Release ([.github/workflows/release.yml](.github/workflows/release.yml)). Released copies check that
+repository for updates and install them; [apps/macos/README.md](apps/macos/README.md) says how, and
+what to do the first time a downloaded copy is opened.
 
 ## Adding a platform
 

@@ -4,6 +4,7 @@ import Observation
 @Observable
 public final class TodoStore {
     public private(set) var state: TodoState
+    public private(set) var ledger: SyncLedger?
     public var settings: AppSettings {
         didSet {
             guard settings != oldValue, let settingsFile else { return }
@@ -53,22 +54,16 @@ public final class TodoStore {
     public func mutate(recordUndo: Bool = true, coalesce: String? = nil, _ body: (inout TodoState) -> Void) {
         var next = state
         body(&next)
-        guard next != state else { return }
-        do {
-            try database?.apply(from: state, to: next)
-        } catch {
-            lastError = String(describing: error)
-            return
-        }
+        let previous = state
+        guard next != previous, change(to: next) else { return }
         if recordUndo {
             if coalesce == nil || coalesce != lastCoalesceKey {
-                undoStack.append(state)
+                undoStack.append(previous)
                 if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
             }
             redoStack.removeAll()
             lastCoalesceKey = coalesce
         }
-        state = next
     }
 
     public func undo() { travel(from: &undoStack, to: &redoStack) }
@@ -76,16 +71,66 @@ public final class TodoStore {
     public func redo() { travel(from: &redoStack, to: &undoStack) }
 
     private func travel(from: inout [TodoState], to: inout [TodoState]) {
-        guard let target = from.last else { return }
+        let previous = state
+        guard let target = from.last, change(to: target) else { return }
+        from.removeLast()
+        to.append(previous)
+        lastCoalesceKey = nil
+    }
+
+    private func change(to next: TodoState) -> Bool {
+        var book = ledger
+        book?.record(from: state, to: next)
+        return commit(next, book)
+    }
+
+    private func commit(_ next: TodoState, _ book: SyncLedger?) -> Bool {
         do {
-            try database?.apply(from: state, to: target)
+            try database?.apply(from: state, to: next, ledger: (ledger, book))
         } catch {
             lastError = String(describing: error)
-            return
+            return false
         }
-        from.removeLast()
-        to.append(state)
-        state = target
+        if next != state { state = next }
+        ledger = book
+        return true
+    }
+
+    public func link(inbox id: ID) {
+        if ledger == nil { ledger = (try? database?.loadLedger()) ?? SyncLedger() }
+        guard let inbox = state.inbox, inbox.id != id else { return }
+        var next = state
+        var moved = inbox
+        moved.id = id
+        next.lists[inbox.id] = nil
+        next.lists[id] = moved
+        for task in state.tasks(inList: inbox.id) { next.tasks[task.id]?.listID = id }
+        if commit(next, SyncLedger()) {
+            forgetUndo()
+        } else {
+            ledger = nil
+        }
+    }
+
+    public func unlink() {
+        _ = commit(state, nil)
+    }
+
+    public func syncRequest() -> SyncRequest? {
+        ledger?.request(for: state)
+    }
+
+    public func merge(_ answer: SyncAnswer, to request: SyncRequest) {
+        guard var book = ledger else { return }
+        var next = state
+        book.merge(answer, to: request, into: &next)
+        let changed = next != state
+        if commit(next, book), changed { forgetUndo() }
+    }
+
+    private func forgetUndo() {
+        undoStack.removeAll()
+        redoStack.removeAll()
         lastCoalesceKey = nil
     }
 
@@ -201,7 +246,8 @@ public final class TodoStore {
         let nextDay = recurrence.next(after: from, calendar: calendar)
 
         var next = task
-        next.id = newID()
+        next.id = derivedID(task.id, "next")
+        guard state.tasks[next.id] == nil else { return }
         next.completedAt = nil
         next.dueDay = nextDay
         next.committedDay = nil
@@ -211,7 +257,7 @@ public final class TodoStore {
         state.tasks[next.id] = next
         for step in state.steps(of: task.id) {
             var copy = step
-            copy.id = newID()
+            copy.id = derivedID(step.id, next.id)
             copy.taskID = next.id
             copy.isCompleted = false
             state.steps[copy.id] = copy

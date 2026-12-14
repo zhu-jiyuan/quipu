@@ -137,6 +137,52 @@ The end-to-end test is compiled into debug builds only. It posts mouse and key e
 window, so it needs no system permissions; its windows are clear and it never takes the focus, so a run
 shows nothing on screen.
 
+## Account and sync
+
+Quipu needs no account. A build that knows a sync server has Account in Settings › General. Sign In
+with GitHub… opens GitHub in the browser; once you allow it there, Quipu is signed in. Accounts are by
+invitation, and one that was not invited is told so. From GitHub the server learns your account's id
+and name and nothing else.
+
+Signed in, your groups, lists, tasks, steps and kept receipts are stored on the server and kept the
+same on every Mac you sign in on: within a couple of seconds of a change here, and within half a minute
+of one made elsewhere. What a Mac already holds when you sign in is added to the account. Attachments
+and settings stay on the Mac. Changes made on two Macs meet a field at a time; for the same field, the
+one that reaches the server last stands. A change from another Mac empties undo. Sign Out keeps
+everything on the Mac and stops syncing. The session is kept in `account.json` in the data directory.
+
+`QUIPU_SYNC_SERVER=https://… mise run macos:build` makes a build for a server, and a release build
+takes it from the repository variable of that name. A debug build reads it from the environment: put
+it in `mise.local.toml`. The server has a repository of its own, `quipu-server`.
+
+## Releases and updates
+
+Pushing a tag such as `v1.2.0` runs `.github/workflows/release.yml` on a GitHub-hosted Mac: it runs
+the core's tests, builds the app with version 1.2.0 and the repository's name in its Info.plist, and
+publishes a GitHub Release with generated notes and `Quipu-1.2.0.zip`. A tag is `v` and up to three
+numbers. The build is for Apple silicon only, signed ad hoc and not notarized.
+
+The first time a downloaded copy is opened, macOS refuses it, since Apple has not checked it. Unzip it,
+move Quipu to Applications and open it; when macOS says it was not opened, choose Done, then go to
+System Settings › Privacy & Security, find the note that Quipu was blocked, choose Open Anyway and
+confirm. This is needed once: updates the app installs itself are not marked as downloaded.
+
+A released build looks for a newer release on GitHub when Quipu › Check for Updates… is chosen, and on
+its own once a day, which Settings › General › Updates can turn off. It asks GitHub's API for the
+latest release of the repository it was built from and sends nothing else about you or your tasks; the
+repository has to be public for this to work. When there is a newer version, a card shows both
+versions and the release notes. Update and Relaunch downloads the zip, checks it against the SHA-256
+that GitHub reports, unpacks it, checks that it is Quipu, the version the release names and newer than
+this one, with an intact signature, puts it in place of the running app and opens it again with the
+same arguments. If any step fails, the app is left as it was. A copy that cannot replace itself (opened
+from a disk image or from Downloads, where macOS runs it from a hidden read-only place, or in a folder
+it cannot write) offers the release page instead. If macOS asks whether Quipu may update apps, allow it
+under App Management in Privacy & Security, or use the release page.
+
+Local builds have no updates: no menu item, no setting, no check. To try them,
+`QUIPU_VERSION=0.0.1 QUIPU_REPOSITORY=owner/name mise run macos:build` makes a build that updates from
+that repository.
+
 ## Layout
 
 ```
@@ -153,11 +199,14 @@ Sources/Quipu
   RecapView, Receipt    Making a receipt: its printer and motion, the receipt, the picture, printing
   Reminders, QuickAdd   Notifications; the ⌃⌥Space panel
   AttachmentFiles       The copies of attached files in the data directory
+  Updater, UpdateSheet  Asking GitHub for a newer release and putting it in place; its card
+  Cloud, GitHubSignIn   The account and when to sync; signing in through the browser
+  CloudSettings         The account in Settings
   DateText, DatePopover How a day, a time and a repeat read; the pop-up that picks a date
   Stage                 How windows come forward; the self-test swaps it to stay unseen
   ThemeStore, Journal   Theme and config files, hot reload; paper and sticker views
   SelfTest*, TestID     Debug-only end-to-end test: runner, driver, scenarios; control names
-Resources/Info.plist    App bundle metadata
+Resources/Info.plist    App bundle metadata; a release build adds its version, repository and sync server
 scripts/                Bundle building, icon drawing, self-test runner
 ```
 

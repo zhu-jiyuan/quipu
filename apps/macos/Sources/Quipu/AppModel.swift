@@ -8,6 +8,8 @@ final class AppModel {
     let store: TodoStore
     let drafter: OpenAIDrafter
     let attachments: AttachmentFiles
+    let updater: Updater?
+    let cloud: Cloud?
     let dataDirectory: URL
     private let stage: Stage
 
@@ -46,10 +48,12 @@ final class AppModel {
 
     private(set) var currentDay: Day
 
-    init(store: TodoStore, dataDirectory: URL, stage: Stage) {
+    init(store: TodoStore, dataDirectory: URL, stage: Stage, updater: Updater?, cloud: Cloud?) {
         self.store = store
         self.drafter = OpenAIDrafter(store: store)
         self.attachments = AttachmentFiles(root: dataDirectory.appendingPathComponent("attachments"), store: store)
+        self.updater = updater
+        self.cloud = cloud
         self.dataDirectory = dataDirectory
         self.stage = stage
         self.currentDay = store.today

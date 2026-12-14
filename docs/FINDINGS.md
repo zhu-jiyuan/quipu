@@ -43,6 +43,8 @@ Judgement calls, where the metadata names a feature but not its exact rule:
 
 - Which bucket wins when a task fits several suggestion groups.
 - Completing a repeating task keeps it completed and creates the next one with its steps unticked.
+  The next one is made once: un-ticking the task and completing it again makes no second one, and
+  completed on two Macs it is one task, not two.
 - Default on/off for settings, and the placement of the add-task bar at the bottom of the pane.
 - The visual layout comes from class structure and familiarity with the app, not a pixel comparison.
 - Date words beyond the original's: "12/25" is month/day; "25号" and "the 25th" are the next such day;
@@ -67,10 +69,11 @@ Deliberate departures:
 - AI drafting, which the original does not have: with an OpenAI key set, ⌘↩ in the add field sends
   its text to OpenAI, which drafts the task with its steps and notes; only separate goals become
   separate tasks. The drafts can be edited in place, or AI asked to change them (in the person's
-  words or by a suggestion), each change undoable, before anything is added. It is the one feature
-  that sends anything off the Mac, so it stays off until a key is entered, and runs only when asked:
-  ⌘↩, a suggestion or a typed change, each sending the text and the drafts as they are. Settings
-  also asks OpenAI which models the key can use, sending only the key.
+  words or by a suggestion), each change undoable, before anything is added. Apart from sync for
+  someone signed in, it is the one feature that sends the person's words off the Mac, so it stays off
+  until a key is entered, and runs only
+  when asked: ⌘↩, a suggestion or a typed change, each sending the text and the drafts as they are.
+  Settings also asks OpenAI which models the key can use, sending only the key.
 - Making lists and groups: the next list's sticker, with a plus on it, after the lists makes a
   list, and its shape and colour can be picked while naming it; new lists take shapes and colours in
   turn. A list dropped onto the middle of another makes a group of the two (onto a list in a group, it
@@ -91,6 +94,27 @@ Deliberate departures:
   many days just before. With a key, its words are written from every task in full (steps and notes
   included, nothing capped), which sends them to OpenAI; Settings says so, the recap itself does not
   mention AI.
+- Updates, which the original gets from the App Store: a build released from GitHub asks the
+  repository's latest GitHub release whether it is newer, when asked from the menu and at most once a
+  calendar day (at launch or when the day changes) unless turned off in Settings. It sends nothing
+  about the person or their tasks. Not now only closes the notice; the next day's check shows it
+  again, and there is no skipping a version. Builds are signed ad hoc, so a signature cannot say who
+  made an update: it is trusted because the zip's SHA-256 matches the digest GitHub's API reports for
+  the asset (a zip with no digest is never installed), and is installed only if its bundle id is this
+  app's, its version is the release's and newer than the running one, and its signature is intact. Anything that fails leaves the app as it
+  was. A copy that cannot replace itself (translocated, on a disk image, in a folder it cannot write)
+  offers the release page instead.
+- Sync, which the original does through a Microsoft account, is optional here and by invitation.
+  Signing in is with GitHub, which tells the server the account's id and name and nothing else. Signed
+  in, a person's groups, lists, tasks, steps and kept receipts are kept on the server and are the same
+  on every Mac they sign in on; attachments and settings stay on the Mac. Changes meet a field at a
+  time: two Macs changing different things about one task both keep theirs, and for the same thing the
+  change that reaches the server last stands. Deleting wins over an edit made elsewhere, and undoing
+  the deletion brings the row back. A task added to a list that was deleted elsewhere goes to the
+  inbox; a step of a task deleted elsewhere goes with it. A change arriving from another Mac empties
+  undo, since undoing would take that change back too. Signing in keeps what is on the Mac: what the
+  server already has wins, the rest is added to the account, and the Mac's inbox becomes the
+  account's. Signing out keeps everything on the Mac and stops there.
 - The look is this app's own: a paper journal with die-cut stickers, not the original's photo and
   gradient list backgrounds. Per-list themes are gone. Each list has a sticker (shape and colour)
   instead, and its tasks are ticked with it, not in a circle: the sticker's dashed outline while a
@@ -101,6 +125,6 @@ Deliberate departures:
 
 ## Left out
 
-Needs a Microsoft account or service: sign-in and sync, sharing, Assigned to me, Flagged email, Planner.
+Needs a Microsoft account or service: sharing, Assigned to me, Flagged email, Planner.
 Not attempted: rich-text notes (plain text here), Spotlight, widgets, Siri, AppleScript, a customisable
 quick-add shortcut.

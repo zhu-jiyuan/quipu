@@ -1,8 +1,14 @@
+import CryptoKit
 import Foundation
 
 public typealias ID = String
 
 public func newID() -> ID { UUID().uuidString.lowercased() }
+
+public func derivedID(_ parts: ID...) -> ID {
+    let bytes = Array(SHA256.hash(data: Data(parts.joined(separator: "/").utf8)).prefix(16))
+    return UUID(uuid: bytes.withUnsafeBytes { $0.load(as: uuid_t.self) }).uuidString.lowercased()
+}
 
 extension String {
     public var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }

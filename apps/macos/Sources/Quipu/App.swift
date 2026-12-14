@@ -35,6 +35,7 @@ struct QuipuApp: App {
     }()
 
     init() {
+        Updater.waitForTheReplacedProcess()
         let model = Self.makeModel()
         let themes = ThemeStore(dataDirectory: model.dataDirectory)
         _model = State(initialValue: model)
@@ -51,7 +52,10 @@ struct QuipuApp: App {
             if CommandLine.arguments.contains("--seed-demo"), store.state.tasks.isEmpty {
                 DemoData.seed(store)
             }
-            return AppModel(store: store, dataDirectory: directory, stage: stage)
+            return AppModel(
+                store: store, dataDirectory: directory, stage: stage,
+                updater: makeUpdater(store: store, dataDirectory: directory), cloud: makeCloud(store: store, dataDirectory: directory)
+            )
         } catch {
             let alert = NSAlert()
             alert.messageText = "Quipu cannot open its data"
@@ -59,6 +63,25 @@ struct QuipuApp: App {
             alert.runModal()
             exit(1)
         }
+    }
+
+    private static func makeUpdater(store: TodoStore, dataDirectory: URL) -> Updater? {
+        #if DEBUG
+        if SelfTest.isRequested { return .selfTest(store: store, in: dataDirectory) }
+        #endif
+        return Updater(installedAt: Bundle.main.bundleURL, store: store, transport: .github, relaunch: Updater.relaunchApp)
+    }
+
+    private static func makeCloud(store: TodoStore, dataDirectory: URL) -> Cloud? {
+        #if DEBUG
+        if SelfTest.isRequested { return .selfTest(store: store, in: dataDirectory) }
+        #endif
+        guard let server = Cloud.configuredServer else { return nil }
+        return Cloud(
+            server: server, store: store, file: dataDirectory.appendingPathComponent("account.json"),
+            transport: { try await URLSession.shared.data(for: $0) }, browse: { NSWorkspace.shared.open($0) },
+            show: { stage.show(nil) }
+        )
     }
 
     private static func dataDirectory() -> URL {

@@ -45,6 +45,13 @@ final class Driver {
         try? await Task.sleep(for: .seconds(seconds))
     }
 
+    func scroll(_ window: NSWindow, toEnd: Bool) {
+        func scrolls(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls) }
+        for scroll in scrolls(window.contentView!) {
+            scroll.documentView?.scroll(NSPoint(x: 0, y: toEnd ? scroll.documentView!.bounds.maxY : 0))
+        }
+    }
+
     func snapshot(_ name: String, of target: NSWindow? = nil) async {
         await pause(0.3)
         let window = target ?? self.window
@@ -128,12 +135,14 @@ final class Driver {
 
     private static let shortcutModifiers: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
 
-    private var shortcutItems: [NSMenuItem] {
+    private var menuItems: [NSMenuItem] {
         func walk(_ menu: NSMenu) -> [NSMenuItem] {
-            menu.items.flatMap { ($0.keyEquivalent.isEmpty ? [] : [$0]) + ($0.submenu.map(walk) ?? []) }
+            menu.items.flatMap { [$0] + ($0.submenu.map(walk) ?? []) }
         }
         return NSApp.mainMenu.map(walk) ?? []
     }
+
+    private var shortcutItems: [NSMenuItem] { menuItems.filter { !$0.keyEquivalent.isEmpty } }
 
     var sharedShortcuts: [String] {
         let keys = shortcutItems.map {
@@ -149,10 +158,20 @@ final class Driver {
         let item = shortcutItems.first {
             $0.keyEquivalent.lowercased() == key && $0.keyEquivalentModifierMask.intersection(Self.shortcutModifiers) == modifiers
         }
-        guard let item, let menu = item.menu else { return check("menu has shortcut \(name)", false) }
+        guard let item else { return check("menu has shortcut \(name)", false) }
+        await perform(item, "\(name) is \"\(item.title)\" and enabled")
+    }
+
+    func menuCommand(_ title: String) async {
+        guard let item = menuItems.first(where: { $0.title == title }) else { return check("menu has \(title)", false) }
+        await perform(item, "\(title) is in the menu and enabled")
+    }
+
+    private func perform(_ item: NSMenuItem, _ claim: String) async {
+        let menu = item.menu!
         menu.update()
         await pause(0.1)
-        check("\(name) is \"\(item.title)\" and enabled", item.isEnabled)
+        check(claim, item.isEnabled)
         menu.performActionForItem(at: menu.index(of: item))
         await pause()
     }

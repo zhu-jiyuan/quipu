@@ -1,0 +1,35 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      # The image defaults to Xcode 27.1; the app is built and tested with 27.2.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test the core
+        working-directory: packages/core-swift
+        run: swift test
+
+      - name: Build the app
+        env:
+          QUIPU_SYNC_SERVER: ${{ vars.QUIPU_SYNC_SERVER }}
+        run: QUIPU_VERSION="${GITHUB_REF_NAME#v}" QUIPU_REPOSITORY="$GITHUB_REPOSITORY" apps/macos/scripts/build-app.sh
+
+      - name: Zip it
+        run: ditto -c -k --keepParent apps/macos/build/Quipu.app "Quipu-${GITHUB_REF_NAME#v}.zip"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "Quipu-${GITHUB_REF_NAME#v}.zip" --title "Quipu ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag

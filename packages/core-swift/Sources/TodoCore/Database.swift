@@ -83,6 +83,10 @@ public final class Database {
             content TEXT NOT NULL
         );
         """,
+        """
+        CREATE TABLE sync_marks (id TEXT PRIMARY KEY, fields TEXT);
+        CREATE TABLE sync_cursors (id TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+        """,
     ]
 
     public init(path: String) throws {
@@ -262,8 +266,27 @@ public final class Database {
         return state
     }
 
-    public func apply(from old: TodoState, to new: TodoState) throws {
+    public func loadLedger() throws -> SyncLedger {
+        var marks: [ID: SyncMark] = [:]
+        var cursors: [ID: Int] = [:]
+        let decoder = JSONDecoder()
+        try query("SELECT id, fields FROM sync_marks") { r in
+            marks[r.string(0)] = try r.optionalString(1)
+                .map { .fields(Set(try decoder.decode([String].self, from: Data($0.utf8)))) } ?? .whole
+        }
+        try query("SELECT id, seq FROM sync_cursors") { r in cursors[r.string(0)] = r.int(1) }
+        return SyncLedger(pending: marks, cursors: cursors)
+    }
+
+    public func apply(from old: TodoState, to new: TodoState, ledger: (from: SyncLedger?, to: SyncLedger?)) throws {
         try transaction {
+            try keep(ledger.from?.marks ?? [:], ledger.to?.marks ?? [:], in: "sync_marks", as: "fields") { mark in
+                guard case .fields(let names) = mark else { return .text(nil) }
+                return .text(String(decoding: try JSONEncoder().encode(names.sorted()), as: UTF8.self))
+            }
+            try keep(ledger.from?.cursors ?? [:], ledger.to?.cursors ?? [:], in: "sync_cursors", as: "seq") {
+                .int(Int64($0))
+            }
             try upsertChanged(old.groups, new.groups, upsert)
             try upsertChanged(old.lists, new.lists, upsert)
             try upsertChanged(old.tasks, new.tasks, upsert)
@@ -287,6 +310,13 @@ public final class Database {
         for id in old.keys where new[id] == nil {
             try run("DELETE FROM \(table) WHERE id = ?", [.text(id)])
         }
+    }
+
+    private func keep<T: Equatable>(
+        _ old: [ID: T], _ new: [ID: T], in table: String, as column: String, _ value: (T) throws -> Value
+    ) throws {
+        for (id, item) in new where old[id] != item { try upsert(table, ["id": .text(id), column: try value(item)]) }
+        try deleteRemoved(old, new, table)
     }
 
     private func upsert(_ table: String, _ row: KeyValuePairs<String, Value>) throws {

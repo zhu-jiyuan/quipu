@@ -11,5 +11,7 @@ DateParser      "by Friday 3pm", "周五下午3点"
 TaskDraft       A task before it is added, with where each detail was read
 *Prompt         What is asked of the AI to draft tasks and to word a recap, and the reading of its answer
 ThemeFile       Theme and config files
+Release         GitHub's latest release: versions, the download, whether a bundle is the update
+Sync*           What is synced as JSON rows, what the server is owed, merging its answers, sending rounds
 Database        SQLite with migrations
 ```

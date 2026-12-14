@@ -10,6 +10,10 @@ images, sounds or string tables. `docs/FINDINGS.md` records what behaviour was i
 and which rules are judgement calls; check it before changing core behaviour, and update it when a
 behaviour decision changes.
 
+It needs no account. Signed in with GitHub, by invitation, a person's lists and tasks are also kept on
+a sync server and on their other Macs. The server is not in this repository: it is `quipu-server`, Go
+and PostgreSQL, and its README has the protocol.
+
 The repo is a colocated jj + git repository (`.jj/` present, git HEAD is detached).
 
 ## Commands
@@ -22,11 +26,12 @@ outside mise may fail for that reason.
 | --- | --- |
 | `mise run test` / `mise run core:test` | Unit tests (`swift test` in `packages/core-swift`) |
 | `cd packages/core-swift && swift test --filter StoreTests` | One suite; `--filter 'StoreTests/<name>'` for one test |
-| `mise run macos:build` | Release build to `apps/macos/build/Quipu.app` (`scripts/build-app.sh`) |
+| `mise run macos:build` | Release build to `apps/macos/build/Quipu.app` (`scripts/build-app.sh`); with `QUIPU_VERSION` and `QUIPU_REPOSITORY` (`owner/name`) set, a build that updates itself from that repository's releases; with `QUIPU_SYNC_SERVER` (a URL), one that can sign in to that sync server |
 | `mise run macos:run` / `macos:demo` | Build and open; `demo` uses seeded data in `build/demo-data` |
-| `mise run macos:dev` | Debug build in the foreground on `build/demo-data`; `OPENAI_API_KEY` comes from the ignored `mise.local.toml` |
+| `mise run macos:dev` | Debug build in the foreground on `build/demo-data`; `OPENAI_API_KEY` and `QUIPU_SYNC_SERVER` come from the ignored `mise.local.toml` |
 | `mise run macos:self-test [SCENARIO...] [app args]` | End-to-end test in a debug build, all scenarios or the named ones (`recap list-drag`); screenshots in `build/self-test`, exit code = failure count. Its windows are not seen and it takes no focus |
 | `mise run clean` | Remove build caches and test output |
+| Push a tag such as `v1.2.0` | `.github/workflows/release.yml` tests the core, builds with the tag's version and the repository, and publishes a GitHub Release with `Quipu-1.2.0.zip` |
 
 Tests use Swift Testing (`@Suite`, `@Test`), not XCTest. There is no linter configured.
 
@@ -47,8 +52,9 @@ value (not a `Date`); My Day membership is `task.committedDay == today`, so My D
 **Single mutation path.** `TodoStore` is the `@Observable` source of truth. Every change must go through
 `mutate { state in ... }`, which:
 1. copies state, applies the closure, and no-ops if nothing changed;
-2. calls `Database.apply(from:to:)`, which diffs old vs new and upserts/deletes only changed rows in one
-   SQLite transaction; on failure it sets `lastError` and keeps the old state;
+2. calls `Database.apply(from:to:ledger:)`, which diffs old vs new and upserts/deletes only changed rows
+   in one SQLite transaction, along with what the change owes the server if the store is linked to an
+   account (Sync, below); on failure it sets `lastError` and keeps the old state;
 3. pushes the previous state onto the undo stack (snapshot undo, limit 100; `coalesce:` key merges
    consecutive edits such as typing a note).
 
@@ -78,7 +84,7 @@ store). Tests pin a fixed date and UTC calendar.
 **macOS app.** `AppModel` holds view state (selection, selected tasks, search, focus counters) on top of
 the store and bumps `currentDay` on day change/wake so date-derived UI refreshes. What is not view state
 has a type of its own that the model only holds: `OpenAIDrafter` (the AI requests), `AttachmentFiles`
-(the copies of attached files). `QuipuApp` (App.swift) puts the app together; its `Services` hold the
+(the copies of attached files), `Updater` (updates), `Cloud` (the account and when to sync). `QuipuApp` (App.swift) puts the app together; its `Services` hold the
 reminders (Reminders.swift), the global ⌃⌥Space quick add (QuickAdd.swift) and the Dock badge, and
 `ContentView` calls `services.sync()` when the document, the badge setting or the day changes. The menu
 bar's commands are in AppCommands.swift. Whatever brings a window forward goes through the `Stage`
@@ -87,7 +93,8 @@ chosen in `QuipuApp` (Stage.swift), never `NSApp.activate` directly. Keyboard sh
 
 **Adding tasks.** `DateParser` turns the add field's text into a `TaskDraft` and records where each
 detail came from (`spans`), so the field can tint those words and a chip's ✕ can hand them back
-(`ignoring:`). AI drafting is the only feature that leaves the Mac: `DraftingPrompt` (core, tested)
+(`ignoring:`). AI drafting and, for someone signed in, sync are what send the person's text off the Mac (the
+update check, below, sends nothing of theirs): `DraftingPrompt` (core, tested)
 holds the instructions, the JSON Schema, the reading of the answer and `answer(_:)`, which writes
 drafts back as the model's own answer so a change can be asked for as a follow-up turn.
 `OpenAIDrafter` (app, `model.drafter`) sends it, only when asked and only with a key (settings, else
@@ -97,6 +104,42 @@ recap's words, sending every task of the period in full; `drafter.writeRecap` ke
 In `DraftCard.swift`, `Drafting` keeps each AI answer as a version (undo, the source text for the stale
 warning) and `DraftItem.marked` tints what a change touched. `store.addTasks` adds any number of drafts
 as one undo step.
+
+**Updates.** Only a build whose Info.plist names a repository (`QuipuRepository`, written by
+`build-app.sh` from `QUIPU_REPOSITORY`) has an `Updater` (Updater.swift, `model.updater`); without one
+there is no menu item, setting or check. `Release` (core, tested) reads GitHub's latest-release answer,
+compares versions, picks the zip and decides whether an unpacked bundle is the update. The updater asks
+from Check for Updates… and, when `checkForUpdates` is on, once a calendar day (`lastUpdateCheck`) at
+launch and on day change; it sends no identifiers. Installing downloads the zip, checks its SHA-256
+against the asset's `digest`, unpacks it with `ditto`, checks bundle id, version and `codesign
+--verify`, swaps it in with `replaceItemAt` and relaunches through `open -n`; the new copy waits for the
+old process (`QUIPU_REPLACED_PROCESS`), which holds the quick-add hot key until it quits. A copy it
+cannot replace (not an `.app`, translocated, not writable) offers the release page instead.
+`UpdateSheet` shows its `notice`. Its transport and relaunch are injected in `QuipuApp`; the self-test
+gives it a `FakeGitHub` and a throwaway bundle in the data directory (SelfTest.swift).
+
+**Sync.** Off until someone signs in: a store that is not linked records nothing and sends nothing.
+`TodoState.syncTables` (SyncRows.swift) names what is synced (groups, lists, tasks, steps, kept
+receipts; attachments and settings are not) and turns each row into a `SyncRow`, its `Codable` JSON
+without the id. A linked store (`store.link(inbox:)`, which also gives the inbox the account's id)
+keeps a `SyncLedger`: every `mutate`, undo and redo records, in the same SQLite transaction, which rows
+the server is owed whole and which only by field (`SyncMark`); `ledger.request` turns that into put,
+patch and delete. The server applies them in the order they arrive, a field at a time, so changes to
+different fields of one row both stand and a deletion wins over an edit, and answers with every row
+changed since the cursor. `ledger.merge` takes the answer in: what is still owed here wins over it, a
+row that lost what it belonged to is mended (`dropDanglingReferences`: a task of a list deleted
+elsewhere goes to the inbox), and a change from elsewhere empties the undo stack, whose snapshots
+would undo it too. The first answer after linking is the whole truth: what the server has wins, and
+what it has never seen is offered. `SyncEngine` sends rounds until nothing is owed. To keep this
+working: the state changes only through `mutate` and `merge`; a field added to a synced model needs a
+default when decoded, since rows written before it lack it; an id made from another row's
+(`derivedID`, as for a repeating task's next one) is the same on every device. In the app, `Cloud`
+(Cloud.swift, `model.cloud`) keeps the account in `account.json` in the data directory, signs in
+through the browser (`GitHubSignIn`: PKCE and a listener on a loopback port; the server changes the
+code for a session) and syncs within two seconds of a change, when the app comes forward and every
+30 s. Only a build that knows a server has one: `QuipuSyncServer` in Info.plist, written by
+`build-app.sh` from `QUIPU_SYNC_SERVER`, or that variable in the environment of a debug build. Its
+transport and browser are injected in `QuipuApp`; the self-test gives it a `FakeCloud` (SelfTest.swift).
 
 **Look.** Theme files (Ghostty syntax) are parsed in `ThemeFile.swift` (core, tested). In the app,
 `ThemeStore` loads `config` and `themes/` from the data directory, polls them every second, and
@@ -160,6 +203,8 @@ A run tests what the current change touches, and nothing else:
   the ones for whatever sits near it in the same file or view. If a scenario also checks other things,
   split it.
 - A change that reaches across the app (the driver, shared views, the store): the full run.
+- What goes over the wire (the core's `Sync*`): also `SyncEndToEndTests`, which only runs against the
+  real server, from a checkout of `quipu-server`: `QUIPU_CORE=<this repo>/packages/core-swift mise run e2e`.
 
 ## Adding a platform
 

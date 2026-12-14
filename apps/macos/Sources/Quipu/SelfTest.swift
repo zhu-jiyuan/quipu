@@ -61,6 +61,9 @@ final class SelfTest {
             "persistence": persistence,
             "appearance": appearance,
             "sticker-grid": stickerGrid,
+            "update-check": updateCheck,
+            "update-install": updateInstall,
+            "account": account,
         ]
     }
 
@@ -90,6 +93,8 @@ final class SelfTest {
     private func reset(to seeded: (state: TodoState, settings: AppSettings)) async {
         if let sheet = ui.window.attachedSheet { ui.window.endSheet(sheet) }
         quickAdd.close()
+        model.updater?.dismiss()
+        model.cloud?.signOut()
         model.showMemories = false
         model.showSuggestions = false
         model.showSidebar = true
@@ -133,5 +138,154 @@ extension Stage {
         }
         return Stage(policy: .accessory) { $0?.orderBack(nil) }
     }()
+}
+
+final class FakeGitHub {
+    static let shared = FakeGitHub()
+    var latest: Data?
+    var zip: URL?
+    var asked: [URLRequest] = []
+    var relaunched: URL?
+
+    static func installedApp(in folder: URL) -> URL {
+        folder.appendingPathComponent("update-test/Installed/Quipu.app")
+    }
+
+    func publish(_ version: String, notes: String = "", digest: String?) {
+        let download = "https://github.com/quipu/self-test/releases/download/v\(version)/Quipu-\(version).zip"
+        latest = try! JSONSerialization.data(withJSONObject: [
+            "tag_name": "v\(version)", "body": notes, "html_url": "https://github.com/quipu/self-test/releases/tag/v\(version)",
+            "assets": [["name": "Quipu-\(version).zip", "browser_download_url": download, "digest": digest.map { $0 as Any } ?? NSNull()]],
+        ])
+    }
+
+    static func makeBundle(version: String, at app: URL) {
+        let files = FileManager.default
+        try? files.removeItem(at: app)
+        let executable = app.appendingPathComponent("Contents/MacOS/Quipu")
+        try? files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? files.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: executable)
+        let info: NSDictionary = [
+            "CFBundleIdentifier": "me.quipu.self-test", "CFBundleExecutable": "Quipu", "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": version, "QuipuRepository": "quipu/self-test",
+        ]
+        try? info.write(to: app.appendingPathComponent("Contents/Info.plist"))
+        run("/usr/bin/codesign", ["--force", "--sign", "-", app.path])
+    }
+
+    @discardableResult static func run(_ tool: String, _ arguments: [String]) -> Int32 {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return -1 }
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+}
+
+extension Updater {
+    static func selfTest(store: TodoStore, in folder: URL) -> Updater? {
+        let github = FakeGitHub.shared
+        let installed = FakeGitHub.installedApp(in: folder)
+        FakeGitHub.makeBundle(version: "1.0.0", at: installed)
+        let transport = Transport(
+            fetch: { request in
+                github.asked.append(request)
+                let status = github.latest == nil ? 404 : 200
+                return (github.latest ?? Data(), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+            },
+            download: { request, file, progress in
+                github.asked.append(request)
+                for step in 1...4 {
+                    try await Task.sleep(for: .milliseconds(300))
+                    progress(Double(step) / 4)
+                }
+                try FileManager.default.copyItem(at: github.zip!, to: file)
+            }
+        )
+        return Updater(installedAt: installed, store: store, transport: transport) { github.relaunched = $0 }
+    }
+}
+
+final class FakeCloud {
+    static let shared = FakeCloud()
+    static let space = "5b1a0000-0000-4000-8000-00000000c10d"
+    var invited = true
+    var browsed: [URL] = []
+    private(set) var rows: [ID: (kind: String, data: [String: Any], seq: Int)] = [:]
+    private var gone: [ID: Int] = [:]
+    private var seq = 0
+
+    func put(_ task: TodoTask) {
+        var data = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(task)) as! [String: Any]
+        data["id"] = nil
+        put(task.id, "task", data)
+    }
+
+    private func put(_ id: ID, _ kind: String, _ data: [String: Any]) {
+        seq += 1
+        gone[id] = nil
+        rows[id] = (kind, data, seq)
+    }
+
+    func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
+        func reply(_ status: Int, _ body: Data = Data()) -> (Data, URLResponse) {
+            (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+        switch (request.httpMethod ?? "", request.url?.path ?? "") {
+        case ("POST", "/auth/github"):
+            guard invited else { return reply(403) }
+            return reply(200, try JSONEncoder().encode(Cloud.Account(login: "ada", space: Self.space, token: "self-test")))
+        case ("POST", "/sync"):
+            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer self-test" else { return reply(401) }
+            let asked = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
+            for change in asked["changes"] as? [[String: Any]] ?? [] {
+                guard let id = change["id"] as? ID else { continue }
+                let data = change["data"] as? [String: Any] ?? [:]
+                switch change["op"] as? String {
+                case "put":
+                    put(id, change["kind"] as? String ?? "", data)
+                case "patch":
+                    guard var row = rows[id] else { continue }
+                    for (field, value) in data { row.data[field] = value is NSNull ? nil : value }
+                    put(id, row.kind, row.data)
+                default:
+                    guard rows.removeValue(forKey: id) != nil else { continue }
+                    seq += 1
+                    gone[id] = seq
+                }
+            }
+            let since = (asked["cursors"] as? [String: Int])?[Self.space] ?? 0
+            let sent = rows.filter { $0.value.seq > since }.sorted { $0.value.seq < $1.value.seq }
+                .map { ["id": $0.key, "kind": $0.value.kind, "data": $0.value.data] as [String: Any] }
+            let space: [String: Any] = ["rows": sent, "gone": gone.filter { $0.value > since }.map(\.key), "cursor": seq]
+            return reply(200, try JSONSerialization.data(withJSONObject: ["spaces": [Self.space: space]]))
+        default:
+            return reply(204)
+        }
+    }
+}
+
+extension Cloud {
+    static func selfTest(store: TodoStore, in folder: URL) -> Cloud {
+        let fake = FakeCloud.shared
+        return Cloud(
+            server: URL(string: "https://sync.self-test")!, store: store, file: folder.appendingPathComponent("account.json"),
+            transport: { request in try await MainActor.run { try fake.answer(request) } },
+            browse: { page in
+                fake.browsed.append(page)
+                let asked = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                func value(_ name: String) -> String { asked.first { $0.name == name }?.value ?? "" }
+                // GitHub's part: it sends the browser back to the address it was given, with a code. URLSession
+                // would refuse the plain HTTP that a browser does not.
+                let browser = Process()
+                browser.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
+                browser.arguments = ["-s", "-o", "/dev/null", "\(value("redirect_uri"))?code=self-test&state=\(value("state"))"]
+                try? browser.run()
+            },
+            show: {}
+        )
+    }
 }
 #endif

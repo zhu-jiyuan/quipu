@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import CryptoKit
 import PDFKit
 import SwiftUI
 import TodoCore
@@ -780,6 +781,174 @@ extension SelfTest {
         if let card = ui.popover { await ui.click("look-done", in: card) }
         await ui.pause(0.4)
         await ui.snapshot("15b-sticker-grid-group")
+    }
+
+    func updateCheck() async {
+        guard let updater = model.updater else { return check("a self-test build has an updater", false) }
+        let github = FakeGitHub.shared
+        await ui.menuCommand(L("Check for Updates…"))
+        await ui.pause(0.4)
+        check("with no release yet, a check says so", ui.text("update-failure") == L("GitHub has no release of Quipu yet."))
+        let asked = github.asked.last
+        check("the check asks GitHub for the latest release and sends nothing else",
+              asked?.url?.absoluteString == "https://api.github.com/repos/quipu/self-test/releases/latest" && asked?.httpMethod == "GET"
+                  && asked?.httpBody == nil && asked?.allHTTPHeaderFields == ["User-Agent": "Quipu", "Accept": "application/vnd.github+json"])
+        github.publish("1.0.0", digest: nil)
+        updater.checkNow()
+        await ui.pause(0.4)
+        check("a check says when this is the latest version", ui.exists("update-latest"))
+        updater.dismiss()
+
+        github.publish("1.1.0", notes: "Faster sync.\n**Steps** keep their order.", digest: "sha256:0")
+        store.settings.lastUpdateCheck = nil
+        store.settings.checkForUpdates = false
+        let before = github.asked.count
+        updater.checkIfDue()
+        await ui.pause(0.4)
+        check("with automatic checks off, nothing is asked", github.asked.count == before && updater.notice == nil)
+        store.settings.checkForUpdates = true
+        updater.checkIfDue()
+        await ui.pause(0.5)
+        let versions = ui.text("update-versions") ?? ""
+        check("the automatic check shows the new version, the running one and the notes",
+              versions.contains("1.1.0") && versions.contains("1.0.0") && ui.exists("update-notes") && ui.exists("update-install"))
+        guard let notice = ui.window.attachedSheet else { return check("a newer version shows as a sheet", false) }
+        await ui.snapshot("16-update", of: notice)
+        await ui.click("update-later", in: notice)
+        await ui.pause(0.4)
+        updater.checkIfDue()
+        await ui.pause(0.4)
+        check("Not Now puts it away, and the automatic check waits for another day",
+              ui.window.attachedSheet == nil && github.asked.count == before + 1 && store.settings.lastUpdateCheck == store.today)
+        github.latest = nil
+
+        await ui.menuKey(",")
+        await ui.pause(0.8)
+        check("Settings can turn the automatic check off", ui.exists("settings-update-check"))
+        if let settings = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.contains("Settings") == true }) {
+            ui.scroll(settings, toEnd: true)
+            await ui.snapshot("16c-update-settings", of: settings)
+            settings.close()
+        }
+    }
+
+    func updateInstall() async {
+        guard let updater = model.updater else { return check("a self-test build has an updater", false) }
+        let github = FakeGitHub.shared
+        let installed = FakeGitHub.installedApp(in: model.dataDirectory)
+        let installedVersion = {
+            NSDictionary(contentsOf: installed.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
+        }
+        let built = installed.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Release/Quipu.app")
+        let zip = built.deletingLastPathComponent().appendingPathComponent("Quipu-1.1.0.zip")
+        FakeGitHub.makeBundle(version: "1.1.0", at: built)
+        try? FileManager.default.removeItem(at: zip)
+        FakeGitHub.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", built.path, zip.path])
+        let digest = (try? Data(contentsOf: zip)).map { "sha256:" + SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
+        github.zip = zip
+        func offer(_ version: String, digest: String?) async -> NSWindow? {
+            github.publish(version, digest: digest)
+            updater.checkNow()
+            await ui.pause(0.4)
+            return ui.window.attachedSheet
+        }
+
+        if let sheet = await offer("1.1.0", digest: "sha256:" + String(repeating: "0", count: 64)) {
+            await ui.click("update-install", in: sheet)
+            await ui.pause(1.6)
+        }
+        check("a damaged download is refused, the app left as it was and the release page offered",
+              ui.text("update-failure") == L("The download was damaged. Nothing was changed.") && installedVersion() == "1.0.0"
+                  && github.relaunched == nil && ui.exists("update-page"))
+        if let sheet = await offer("1.2.0", digest: digest) {
+            await ui.click("update-install", in: sheet)
+            await ui.pause(1.6)
+        }
+        check("a download that is not the version the release names is refused",
+              ui.text("update-failure") == L("The download is not a newer Quipu. Nothing was changed.") && installedVersion() == "1.0.0")
+        if let sheet = await offer("1.1.0", digest: digest) {
+            await ui.click("update-install", in: sheet)
+            updater.dismiss()
+            await ui.pause(1.6)
+        }
+        check("cancelling the download leaves the app as it was", installedVersion() == "1.0.0" && github.relaunched == nil && updater.notice == nil)
+
+        if let sheet = await offer("1.1.0", digest: digest) {
+            await ui.click("update-install", in: sheet)
+            await ui.pause(0.2)
+            check("progress shows while it downloads", ui.exists("update-progress"))
+            await ui.snapshot("16b-update-progress", of: sheet)
+            await ui.pause(1.6)
+        }
+        check("the checked download takes the app's place and the app relaunches",
+              installedVersion() == "1.1.0" && github.relaunched?.path == installed.path && updater.notice == nil && ui.window.attachedSheet == nil)
+        check("what is in its place keeps a valid signature", FakeGitHub.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", installed.path]) == 0)
+
+        let folder = installed.deletingLastPathComponent().path
+        try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
+        _ = await offer("1.1.0", digest: digest)
+        check("where the app cannot be replaced, the release page is offered instead", ui.exists("update-page") && !ui.exists("update-install"))
+        updater.dismiss()
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder)
+        github.latest = nil
+        github.relaunched = nil
+        FakeGitHub.makeBundle(version: "1.0.0", at: installed)
+    }
+
+    func account() async {
+        guard let cloud = model.cloud else { return check("a self-test build has an account to sign in to", false) }
+        let fake = FakeCloud.shared
+        let session = model.dataDirectory.appendingPathComponent("account.json")
+        await ui.menuKey(",")
+        await ui.pause(0.8)
+        guard let settings = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.contains("Settings") == true }) else {
+            return check("Settings opens", false)
+        }
+        ui.scroll(settings, toEnd: false)
+        await ui.pause(0.3)
+
+        fake.invited = false
+        await ui.click("account-sign-in", in: settings)
+        await ui.pause(1.2)
+        check("a GitHub account that was not invited is told so and stays signed out",
+              ui.text("account-failure") == L("This GitHub account has not been invited.") && cloud.account == nil && store.ledger == nil)
+        let page = fake.browsed.last.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        let asked = Dictionary((page?.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { $1 }
+        check("the browser goes to the server with an address on this Mac, a state and a challenge, and nothing else",
+              page?.host == "sync.self-test" && page?.path == "/auth/github" && Set(asked.keys) == ["redirect_uri", "state", "code_challenge"]
+                  && asked["redirect_uri"]?.hasPrefix("http://127.0.0.1:") == true)
+
+        fake.invited = true
+        await ui.click("account-sign-in", in: settings)
+        await ui.pause(1.2)
+        check("signing in shows whose account it is", ui.text("account-login") == "ada")
+        let mode = (try? FileManager.default.attributesOfItem(atPath: session.path))?[.posixPermissions] as? Int
+        check("the session is kept in the data folder, for this user's eyes only", mode == 0o600)
+        check("the inbox becomes the account's and keeps its tasks",
+              store.state.inbox?.id == FakeCloud.space && store.state.tasks.values.contains { $0.listID == FakeCloud.space })
+        await ui.pause(4)
+        let kept = store.state.groups.count + store.state.lists.count + store.state.tasks.count + store.state.steps.count
+            + store.state.keptRecaps.count
+        check("what was on this Mac is on the server and nothing is owed", fake.rows.count == kept && store.ledger?.marks.isEmpty == true)
+        await ui.snapshot("17-account", of: settings)
+
+        let mine = store.addTask(title: "From this Mac", to: .myDay)
+        await ui.pause(3)
+        check("a task added here reaches the server", mine.map { fake.rows[$0] != nil } ?? false)
+
+        var theirs = TodoTask(listID: FakeCloud.space, title: "From another Mac")
+        theirs.committedDay = store.today
+        fake.put(theirs)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        await ui.pause(3)
+        check("a task added on another Mac shows here", ui.exists("task-title-From another Mac"))
+
+        await ui.click("account-sign-out", in: settings)
+        await ui.pause(0.5)
+        check("signing out keeps the tasks on this Mac, forgets the session and stops recording changes",
+              cloud.account == nil && !FileManager.default.fileExists(atPath: session.path) && store.ledger == nil
+                  && task(titled: "From another Mac") != nil)
+        settings.close()
     }
 }
 #endif
