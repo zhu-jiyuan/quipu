@@ -380,6 +380,7 @@ private let chinese: [String: String] = [
     "Pick a sticker": "换一张贴纸",
     "Sticker Grid": "贴纸格",
     "Drag here": "拖进来",
+    "Move here": "移到这里",
     "Return adds it": "回车添加",
     "New list in this group": "在这个分组里新建列表",
     "Hide from sidebar": "从侧边栏隐藏",

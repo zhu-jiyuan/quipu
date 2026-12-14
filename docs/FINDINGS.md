@@ -71,18 +71,19 @@ Deliberate departures:
   that sends anything off the Mac, so it stays off until a key is entered, and runs only when asked:
   ⌘↩, a suggestion or a typed change, each sending the text and the drafts as they are. Settings
   also asks OpenAI which models the key can use, sending only the key.
-- Making lists and groups: a blank sticker (the next list's sticker, dashed) after the lists makes a
+- Making lists and groups: the next list's sticker, with a plus on it, after the lists makes a
   list, and its shape and colour can be picked while naming it; new lists take shapes and colours in
   turn. A list dropped onto the middle of another makes a group of the two (onto a list in a group, it
-  joins that group); the inbox never goes into a group. New groups go first among the groups. An empty
-  group stays and shows only its blank sticker.
+  joins that group). The inbox sits with the smart lists, apart from the lists made: it never goes into
+  a group and takes no list, only tasks. New groups go first among the groups. An empty group stays and
+  shows only its next sticker.
 - Memories (回忆), which the original does not have, is where finished things are kept: receipts kept
   from a recap, and lists put away. A list put away keeps its group and place but leaves the sidebar,
   My Day, the smart lists, the suggestions, the badge and the reminders; search still finds it (in its
   own group), recaps still count it, and in Memories it is read-only until put back. A kept receipt is
   the receipt as printed, so it does not change with its tasks. A recap keeps nothing unless kept.
 - Themes change only the look, never what a click or drag does: `sidebar = grid` lays the same lists
-  out as stickers in a grid, `checkbox = sticker` ticks tasks with their list's sticker.
+  out as stickers in a grid.
 - Recap, which the original does not have: the tasks completed in a period, printed as a receipt in
   the current theme, made to be shared. It counts a task on the day it was completed; a repeating
   task leaves one done copy per time, so each counts. Steps have no completion time and count with
@@ -92,9 +93,11 @@ Deliberate departures:
   mention AI.
 - The look is this app's own: a paper journal with die-cut stickers, not the original's photo and
   gradient list backgrounds. Per-list themes are gone. Each list has a sticker (shape and colour)
-  instead, and the whole app follows one theme file (see `apps/macos/README.md`). Groups, plain
-  folders in the original, get a colour and an icon too; the current list is marked with tape in its
-  own colour rather than a system highlight.
+  instead, and its tasks are ticked with it, not in a circle: the sticker's dashed outline while a
+  task is open, the sticker with a check once it is done (a step keeps a circle). The whole app
+  follows one theme file (see `apps/macos/README.md`). Groups, plain folders in the original, get a
+  colour and an icon too; the current list is marked with tape in its own colour rather than a
+  system highlight.
 
 ## Left out
 

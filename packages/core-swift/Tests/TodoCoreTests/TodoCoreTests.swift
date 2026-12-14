@@ -970,12 +970,10 @@ private func parse(_ text: String) -> TaskDraft {
         let (grid, issues) = Theme.parse(BuiltInTheme.stickerGrid.text)
         var journal = Theme.parse(BuiltInTheme.journal.text).0
         #expect(issues.isEmpty)
-        #expect(journal.sidebar == .rows && journal.checkbox == .circle)
+        #expect(journal.sidebar == .rows)
         journal.sidebar = .grid
-        journal.checkbox = .sticker
         #expect(grid == journal)
-        let (_, bad) = Theme.parse("sidebar = tiles\ncheckbox = square")
-        #expect(bad.map(\.line) == [1, 2])
+        #expect(Theme.parse("sidebar = tiles").1.map(\.line) == [1])
     }
 
     @Test func builtInThemesParseCleanly() {

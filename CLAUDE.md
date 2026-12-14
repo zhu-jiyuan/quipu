@@ -103,7 +103,10 @@ as one undo step.
 publishes a `Journal` value. Views read it as `@Environment(\.journal)`. Use its colours and fonts and
 the sticker views in `Journal.swift`, not system colours. Draw on a sticker with `journal.ink(on:)`.
 A theme only changes the look: `sidebar = grid` (the Sticker Grid built-in) swaps the sidebar's rows for
-tiles and `checkbox = sticker` the task circles for list stickers, with the same actions and drops.
+tiles, with the same actions and drops. In every theme a task is ticked with its list's sticker
+(`CompletionSticker`, an open one its dashed `StickerOutline`), and a list is made from the next list's
+sticker with a plus on it (`NewListSticker`). The line where the sidebar ends is the paper's margin line
+(`paper-margin-color`).
 
 **Localization.** `L("English text")` in `L10n.swift`: English is the key, a Swift dictionary holds
 Simplified Chinese, chosen from the system language. New UI strings need a `chinese` entry.
@@ -119,7 +122,8 @@ once in `SidebarView` and only drawn by a row or a tile. Drops go through `Sideb
 `model.beginDrag` as a drag starts (a list row's `onDrag`, a task row's `itemProvider`), since a row has
 to answer before the dragged text can be read; `model.drop(_:on:)` hands it to the store. A row answers
 by `RowZone`: its edges (a tile's left and right) insert before or after it, its middle stacks a list
-onto it to make a group. In the task list, still a List, a drag modifier placed after
+onto it to make a group. The inbox is drawn with the smart lists and, like them, takes only tasks; a
+next sticker takes a list. In the task list, still a List, a drag modifier placed after
 `listRowBackground` hides the background.
 
 **Self-test.** `#if DEBUG`, in three parts: `SelfTest` picks the scenarios, runs each from the seeded

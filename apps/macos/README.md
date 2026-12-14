@@ -68,12 +68,14 @@ time of their own, so they count with their task.
 ## Lists and groups
 
 Every list has a sticker, a shape in one of the five sticker colours; a group is a folder sticker in a
-colour with an icon on it. One rule per gesture:
+colour with an icon on it. Tasks, the inbox that takes what is added without a list, sits with the smart
+lists, apart from the lists made: its sticker can be changed, but it cannot be renamed, moved, grouped
+or put away. One rule per gesture:
 
 - Click a list to open it; click anywhere on a group's row to fold or unfold it.
-- The blank sticker after the lists, the dashed outline of the sticker a new list will get, makes a
-  list (⌘L). Under the pointer a group's header shows a small one for a list in that group, and an
-  empty group holds only its blank sticker. The new list is named in a row where it will live; a click
+- The next sticker after the lists, the one a new list will get with a plus on it, makes a list
+  (⌘L). Under the pointer a group's header shows a small one for a list in that group, and an empty
+  group holds only its next sticker. The new list is named in a row where it will live; a click
   on its sticker picks another. Return makes it and opens it ready for its first task; Escape drops it;
   clicking elsewhere makes it too. Shapes and colours come in turn.
 - A list dropped onto the middle of another makes a group of the two, named on the group's card that
@@ -85,13 +87,17 @@ colour with an icon on it. One rule per gesture:
   click below the rows makes a list or a group, or brings back hidden smart lists.
 - Dragging a list shows what a drop would do: near a row's top or bottom edge it goes before or after
   that row, in or out of a group; onto a group's row it goes in, lighting up the whole group, and a
-  folded one opens if the drag stays. Tasks go onto a list to move there, or onto My Day, Important,
-  Planned or Completed to do what that list means; anywhere else they are refused.
+  folded one opens if the drag stays; onto the next sticker after the lists it goes last, out of its
+  group. Tasks go onto a list to move there, or onto My Day, Important, Planned or Completed to do what
+  that list means; anywhere else they are refused.
 
 A group is a little stack of paper in its colour with its lists on the top sheet; folded, its lists'
 stickers lie fanned out and the number is what is left to do in them. The current list wears a strip of
 tape in its own colour, and the row under the pointer is shaded in pencil. Today's date heads the
 sidebar.
+
+A task is ticked with its list's sticker: an open task shows the sticker's dashed outline, a done one
+the sticker itself with a check on it. A step keeps a circle.
 
 ## Themes
 
@@ -115,14 +121,14 @@ A Ghostty theme file works as it is:
 
 This app adds its own keys:
 - `paper = grid|dot|ruled|plain` and `paper-size`
-- `paper-line-color` and `paper-margin-color`
+- `paper-line-color`, and `paper-margin-color`: the margin line, drawn where the sidebar ends (without
+  it, a dashed line)
 - `stickers = true|false` and `sticker-border`
 - `sidebar = rows|grid`: a row for each list, or stickers in a grid like an album page, smart lists as
   stamps and groups as pockets
-- `checkbox = circle|sticker`: tick tasks in circles, or with their list's sticker
 
 A theme changes only the look; what each click and drag does is the same in all of them. A Ghostty
-theme has none of these keys, so it gets plain paper, flat stickers, rows and circles. The built-in
+theme has none of these keys, so it gets plain paper, flat stickers and rows. The built-in
 themes are Journal, Sticker Grid (贴纸格: Journal laid out as a grid) and Notebook Paper; a file with
 the same name replaces one. Settings › Appearance picks a
 theme, duplicates the current one into the folder, and lists any line that was skipped and why.

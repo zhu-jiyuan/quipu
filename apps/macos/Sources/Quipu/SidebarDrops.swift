@@ -31,7 +31,7 @@ enum RowZone {
 
 enum SidebarDrop: Equatable {
     case ontoList(Container)
-    case intoGroup(ID)
+    case intoGroup(ID?)
     case insert(group: ID?, index: Int)
     case stack(onto: ID)
 }

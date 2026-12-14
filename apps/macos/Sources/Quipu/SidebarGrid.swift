@@ -4,14 +4,9 @@ import TodoCore
 extension SidebarView {
     var grid: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 2) {
-                ForEach(SmartList.all.filter { queries.isVisible($0.container) }, id: \.container) { smart in
-                    Tile(model: model, spot: spot(smart.container), isStamp: true) {
-                        IconSticker(symbol: smart.icon, color: smart.color, size: 28, tilt: stickerTilt(smart.icon, range: 5))
-                    } actions: {
-                        smartMenu(smart.container)
-                    }
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 2) { stamps }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 54), spacing: 2)], spacing: 2) { stamps }
             }
             tiles(store.state.lists(inGroup: nil), in: nil)
             if model.drafting == .list(group: nil) {
@@ -38,10 +33,27 @@ extension SidebarView {
         }
     }
 
+    @ViewBuilder private var stamps: some View {
+        ForEach(SmartList.all.filter { queries.isVisible($0.container) }, id: \.container) { smart in
+            Tile(model: model, spot: spot(smart.container), isStamp: true) {
+                IconSticker(symbol: smart.icon, color: smart.color, size: 28, tilt: stickerTilt(smart.icon, range: 5))
+            } actions: {
+                smartMenu(smart.container)
+            }
+        }
+        if let inbox = store.state.inbox {
+            Tile(model: model, spot: spot(inbox, in: nil, among: []), isStamp: true) {
+                StickerView(shape: inbox.sticker.shape, color: journal.sticker(inbox.sticker.color), size: 28, tilt: stickerTilt(inbox.id, range: 4))
+            } actions: {
+                listMenu(inbox)
+            }
+            .modifier(ListSpot(model: model, list: inbox))
+        }
+    }
+
     private func tiles(_ lists: [TaskList], in group: ListGroup?) -> some View {
-        let inbox = group == nil ? [store.state.inbox].compactMap { $0 } : []
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
-            ForEach(inbox + lists) { list in
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+            ForEach(lists) { list in
                 let spot = spot(list, in: group, among: lists)
                 Tile(model: model, spot: spot) {
                     StickerView(shape: list.sticker.shape, color: journal.sticker(list.sticker.color), size: 30, tilt: spot.isCurrent ? -6 : stickerTilt(list.id, range: 4))
@@ -50,12 +62,12 @@ extension SidebarView {
                 }
                 .modifier(ListSpot(model: model, list: list))
             }
-            if model.drafting != .list(group: group?.id), group == nil || lists.isEmpty { BlankSlot(model: model, group: group) }
+            if model.drafting != .list(group: group?.id), group == nil || lists.isEmpty { NewListTile(model: model, group: group) }
         }
     }
 }
 
-private struct BlankSlot: View {
+private struct NewListTile: View {
     @Bindable var model: AppModel
     let group: ListGroup?
     @State private var hovering = false
@@ -64,7 +76,8 @@ private struct BlankSlot: View {
     var body: some View {
         let spot = NewListSpot(model: model, group: group)
         VStack(spacing: 6) {
-            BlankStickerMark(sticker: model.store.nextSticker, size: 28, lit: hovering, targeted: spot.isTargeted)
+            NewListSticker(sticker: model.store.nextSticker, size: 30)
+                .scaleEffect(hovering ? 1.08 : 1)
             Text(spot.isTargeted ? spot.dropText : group == nil ? L("New list") : L("Drag here"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(spot.isTargeted ? journal.inkBlue : journal.muted)
@@ -72,7 +85,10 @@ private struct BlankSlot: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 72)
+        .background { SlotBackground(isCurrent: false, hovering: hovering) }
+        .dropOutline(spot.isTargeted, RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovering = $0 }
+        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
         .modifier(spot)
     }
 }
@@ -98,7 +114,8 @@ private struct Tile<Icon: View, Actions: View>: View {
                 .font(.system(size: isStamp ? 11 : 12))
                 .fontWeight(spot.isCurrent ? .semibold : .regular)
                 .lineLimit(1)
-                .padding(.horizontal, isStamp ? 0 : 4)
+                .fixedSize(horizontal: isStamp, vertical: false)
+                .padding(.horizontal, isStamp ? 3 : 4)
         }
         .frame(maxWidth: .infinity)
         .frame(height: isStamp ? nil : 72)

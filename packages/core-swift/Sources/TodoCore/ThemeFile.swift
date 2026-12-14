@@ -43,10 +43,6 @@ public enum SidebarLayout: String, CaseIterable, Sendable {
     case rows, grid
 }
 
-public enum Checkbox: String, CaseIterable, Sendable {
-    case circle, sticker
-}
-
 public struct Theme: Equatable, Sendable {
     public var background: RGB = 0xF4F2EC
     public var foreground: RGB = 0x2F2C28
@@ -60,7 +56,6 @@ public struct Theme: Equatable, Sendable {
     public var stickers = false
     public var stickerBorder: RGB = 0xFDFCF8
     public var sidebar = SidebarLayout.rows
-    public var checkbox = Checkbox.circle
 
     public init() {}
 
@@ -113,7 +108,6 @@ public struct Theme: Equatable, Sendable {
             case "stickers": theme.stickers = try ConfigLine.bool(value)
             case "sticker-border": theme.stickerBorder = try color()
             case "sidebar": theme.sidebar = try ConfigLine.choice(value)
-            case "checkbox": theme.checkbox = try ConfigLine.choice(value)
             default: break
             }
         }
@@ -296,6 +290,7 @@ public struct BuiltInTheme: Sendable {
         paper = grid
         paper-size = 20
         paper-line-color = #dbe2ea
+        paper-margin-color = #e08f86
         stickers = true
         sticker-border = #fdfcf8
 
@@ -303,10 +298,9 @@ public struct BuiltInTheme: Sendable {
 
     public static let stickerGrid = BuiltInTheme(name: "Sticker Grid", text: journal.text.replacingOccurrences(
         of: "# Journal: the default theme. Grid paper with stickers, a row for each list.",
-        with: "# Sticker Grid: Journal's paper, the lists as stickers in a grid, ticks that stick on."
+        with: "# Sticker Grid: Journal's paper, the lists as stickers in a grid."
     ) + """
         sidebar = grid
-        checkbox = sticker
 
         """)
 

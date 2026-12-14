@@ -76,13 +76,13 @@ struct SidebarView: View {
                     smartMenu(smart.container)
                 }
             }
+            if let inbox = store.state.inbox { listRow(inbox, among: []) }
             Spacer().frame(height: 12)
-            if let inbox = store.state.inbox { listRow(inbox, among: top) }
             ForEach(top) { listRow($0, among: top) }
             if model.drafting == .list(group: nil) {
                 DraftRow(model: model, draft: .list(group: nil))
             } else {
-                BlankSticker(model: model, group: nil)
+                NewListRow(model: model, group: nil)
             }
             Spacer().frame(height: 8)
             if model.drafting == .group {
@@ -151,13 +151,14 @@ struct SidebarView: View {
         spot.isTarget = spot.isTarget || stacked
         spot.hint = stacked ? group.map { L("Into “%@”", $0.name) } ?? L("Stack to make a group") : nil
         spot.lineBefore = index.map(insert) ?? false
-        spot.lineAfter = index.map { $0 == lists.count - 1 && insert(lists.count) } ?? (lists.isEmpty && insert(0))
+        spot.lineAfter = index.map { $0 == lists.count - 1 && insert(lists.count) } ?? false
         spot.drop = { dragged, zone in
             switch dragged {
             case .tasks: return .ontoList(.list(list.id))
             case .list(let id):
-                if zone == .middle, !list.isInbox, id != list.id { return .stack(onto: list.id) }
-                return .insert(group: group?.id, index: index.map { zone == .above ? $0 : $0 + 1 } ?? 0)
+                guard let index else { return nil }
+                if zone == .middle, id != list.id { return .stack(onto: list.id) }
+                return .insert(group: group?.id, index: zone == .above ? index : index + 1)
             }
         }
         return spot
@@ -172,7 +173,7 @@ struct SidebarView: View {
                 if model.drafting == .list(group: group.id) {
                     DraftRow(model: model, draft: .list(group: group.id))
                 } else if lists.isEmpty {
-                    BlankSticker(model: model, group: group)
+                    NewListRow(model: model, group: group)
                 }
             }
         }
@@ -268,19 +269,28 @@ struct SidebarView: View {
             .foregroundStyle(journal.muted)
             Spacer(minLength: 4)
             Button { model.showMemory() } label: {
-                Label(L("Memories"), systemImage: "archivebox")
-                    .font(.system(size: 12))
-                    .foregroundStyle(journal.muted)
-                    .fixedSize()
-                    .contentShape(Rectangle())
+                ViewThatFits(in: .horizontal) {
+                    Label(L("Memories"), systemImage: "archivebox").fixedSize()
+                    Image(systemName: "archivebox")
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(journal.muted)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .layoutPriority(1)
             .help(L("Memories (⌘⇧P)"))
             .testID("sidebar-recap")
         }
         .padding(.leading, 24)
         .padding(.trailing, 16)
         .padding(.bottom, 12)
+    }
+}
+
+private extension View {
+    func tipped(_ hovering: Bool) -> some View {
+        rotationEffect(.degrees(hovering ? 7 : 0)).scaleEffect(hovering ? 1.1 : 1)
     }
 }
 
@@ -323,8 +333,7 @@ private struct Row<Icon: View, Actions: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             icon
-                .rotationEffect(.degrees(hovering ? 7 : 0))
-                .scaleEffect(hovering ? 1.1 : 1)
+                .tipped(hovering)
             Text(spot.title)
                 .fontWeight(spot.isCurrent ? .semibold : .regular)
                 .foregroundStyle(spot.isCurrent ? journal.ink(on: tint) : journal.ink)
@@ -418,8 +427,7 @@ struct GroupHeader<Actions: View>: View {
                         StickerPile(stickers: lists.prefix(3).map(\.sticker))
                     }
                 }
-                .rotationEffect(.degrees(hovering ? 7 : 0))
-                .scaleEffect(hovering ? 1.1 : 1)
+                .tipped(hovering)
                 Text(group.name)
                     .font(journal.title(15))
                     .lineLimit(1)
@@ -446,7 +454,7 @@ struct GroupHeader<Actions: View>: View {
             .accessibilityAction { toggle() }
             HStack(spacing: 0) {
                 Button { model.newList(group: group.id) } label: {
-                    BlankStickerMark(sticker: store.nextSticker, size: 14)
+                    NewListSticker(sticker: store.nextSticker, size: 16)
                         .frame(width: 22, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -481,7 +489,7 @@ struct GroupHeader<Actions: View>: View {
     }
 }
 
-struct BlankSticker: View {
+struct NewListRow: View {
     @Bindable var model: AppModel
     let group: ListGroup?
     @State private var hovering = false
@@ -490,8 +498,9 @@ struct BlankSticker: View {
     var body: some View {
         let spot = NewListSpot(model: model, group: group)
         HStack(spacing: 10) {
-            BlankStickerMark(sticker: model.store.nextSticker, size: 18, lit: hovering, targeted: spot.isTargeted)
+            NewListSticker(sticker: model.store.nextSticker)
                 .frame(width: 22)
+                .tipped(hovering)
             Text(spot.isTargeted ? spot.dropText : group == nil ? L("New list") : L("New list, or drop one"))
                 .font(journal.title(14))
                 .foregroundStyle(spot.isTargeted ? journal.inkBlue : journal.muted)
@@ -501,7 +510,9 @@ struct BlankSticker: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background { if hovering { HoverWash() } }
+        .dropOutline(spot.isTargeted, RoundedRectangle(cornerRadius: 10, style: .circular))
         .onHover { hovering = $0 }
+        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
         .modifier(spot)
     }
 }
@@ -510,54 +521,27 @@ struct NewListSpot: ViewModifier {
     let model: AppModel
     let group: ListGroup?
 
-    var isTargeted: Bool { group.map { model.sidebarDrop == .intoGroup($0.id) } ?? false }
-    var dropText: String { L("Into “%@”", group?.name ?? "") }
+    var isTargeted: Bool { model.sidebarDrop == .intoGroup(group?.id) }
+    var dropText: String { group.map { L("Into “%@”", $0.name) } ?? L("Move here") }
 
     func body(content: Content) -> some View {
-        content
+        let spot = content
             .contentShape(Rectangle())
             .onTapGesture { model.newList(group: group?.id) }
             .accessibilityAddTraits(.isButton)
             .help(group == nil ? L("New list (⌘L)") : L("New list in this group"))
-            .modifier(TakesLists(model: model, group: group))
-            .testID(group.map { "group-empty-\($0.name)" } ?? "new-list")
-    }
-}
-
-private struct TakesLists: ViewModifier {
-    let model: AppModel
-    let group: ListGroup?
-
-    func body(content: Content) -> some View {
-        if let group {
-            content
-                .contextMenu { Button(L("New list")) { model.newList(group: group.id) } }
-                .onDrop(of: [.plainText], delegate: SidebarDropDelegate(model: model, key: "blank-\(group.id)", length: 0) { dragged, _ in
-                    if case .list = dragged { return .intoGroup(group.id) }
-                    return nil
-                })
-        } else {
-            content
+            .onDrop(of: [.plainText], delegate: SidebarDropDelegate(model: model, key: "new-list-\(group?.id ?? "")", length: 0) { dragged, _ in
+                if case .list = dragged { return .intoGroup(group?.id) }
+                return nil
+            })
+        Group {
+            if let group {
+                spot.contextMenu { Button(L("New list")) { model.newList(group: group.id) } }
+            } else {
+                spot
+            }
         }
-    }
-}
-
-struct BlankStickerMark: View {
-    let sticker: Sticker
-    var size: CGFloat = 18
-    var lit = false
-    var targeted = false
-    @Environment(\.journal) private var journal
-
-    var body: some View {
-        StickerShape(kind: sticker.shape)
-            .fill(journal.sticker(sticker.color).opacity(lit || targeted ? 0.6 : 0.28))
-            .overlay(
-                StickerShape(kind: sticker.shape)
-                    .stroke(targeted ? journal.inkBlue : journal.muted, style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2]))
-            )
-            .frame(width: size, height: size)
-            .animation(.easeOut(duration: 0.15), value: lit)
+        .testID(group.map { "group-empty-\($0.name)" } ?? "new-list")
     }
 }
 

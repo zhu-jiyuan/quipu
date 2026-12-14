@@ -39,10 +39,6 @@ struct Journal {
 
     func tilt(_ degrees: Double) -> Angle { .degrees(stickers ? degrees : 0) }
 
-    func tick(for list: Sticker?) -> Sticker {
-        theme.checkbox == .sticker ? list ?? Sticker(.circle, .sage) : Sticker(.circle, .sage)
-    }
-
     func ink(on color: Sticker.Color) -> Color {
         let dark = theme.foreground.luminance < theme.background.luminance ? theme.foreground : theme.background
         return theme.color(color).luminance > 0.3 ? Color(dark) : .white
@@ -135,9 +131,6 @@ struct PaperBackground: View {
                 break
             }
             context.fill(lines, with: .color(journal.line))
-            if let margin = journal.theme.paperMarginColor {
-                context.fill(Path(CGRect(x: 18, y: 0, width: 1.5, height: size.height)), with: .color(Color(margin)))
-            }
         }
         .ignoresSafeArea()
     }
@@ -164,20 +157,72 @@ struct StickerShape: Shape {
             path.closeSubpath()
         case .star:
             for i in 0..<10 {
-                let radius = i.isMultiple(of: 2) ? 0.48 : 0.22
+                let radius = i.isMultiple(of: 2) ? Self.starRadii.point : Self.starRadii.notch
                 let angle = Double(i) * .pi / 5 - .pi / 2
                 let point = p(0.5 + radius * cos(angle), 0.54 + radius * sin(angle))
                 if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
             }
             path.closeSubpath()
         case .cloud:
-            path.addEllipse(in: CGRect(origin: p(0.06, 0.4), size: CGSize(width: w * 0.36, height: h * 0.36)))
-            path.addEllipse(in: CGRect(origin: p(0.24, 0.2), size: CGSize(width: w * 0.46, height: h * 0.46)))
-            path.addEllipse(in: CGRect(origin: p(0.54, 0.36), size: CGSize(width: w * 0.4, height: h * 0.4)))
-            path.addRoundedRect(in: CGRect(origin: p(0.14, 0.52), size: CGSize(width: w * 0.72, height: h * 0.24)),
-                                cornerSize: CGSize(width: w * 0.12, height: h * 0.12))
+            path = Self.cloud.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: w / 100, y: h / 100))
         }
         return path
+    }
+
+    private static let cloud = [
+        Path(ellipseIn: CGRect(x: 6, y: 40, width: 36, height: 36)),
+        Path(ellipseIn: CGRect(x: 24, y: 20, width: 46, height: 46)),
+        Path(ellipseIn: CGRect(x: 54, y: 36, width: 40, height: 40)),
+        Path(roundedRect: CGRect(x: 14, y: 52, width: 72, height: 24), cornerSize: CGSize(width: 12, height: 12)),
+    ].reduce(Path()) { $0.union($1) }
+
+    private static let starRadii = (point: 0.48, notch: 0.22)
+    fileprivate static let starSide = hypot(starRadii.point - starRadii.notch * cos(.pi / 5), starRadii.notch * sin(.pi / 5))
+}
+
+struct StickerOutline: Shape {
+    let kind: Sticker.Shape
+
+    func path(in rect: CGRect) -> Path {
+        let lineWidth = 1.5
+        let gap = 1.6 * lineWidth
+        var dash = 2 * lineWidth
+        var phase = 0.0
+        // A star's sides are about one dash and gap long, so dashes of a set length break at its corners.
+        // Its dashes are fitted to a side instead, one bent around each corner.
+        if kind == .star {
+            let side = StickerShape.starSide * rect.width
+            dash = side / max(1, (side / (dash + gap)).rounded()) - gap
+            phase = dash / 2
+        }
+        return StickerShape(kind: kind).path(in: rect)
+            .strokedPath(StrokeStyle(lineWidth: lineWidth, dash: [dash, gap], dashPhase: phase))
+    }
+}
+
+private extension Sticker.Shape {
+    func symbol(_ name: String, size: CGFloat) -> some View {
+        let fit: (scale: CGFloat, drop: CGFloat) = switch self {
+        case .circle, .square, .heart: (0.5, 0)
+        case .star: (0.38, 0.05)
+        case .cloud: (0.4, 0.05)
+        }
+        return Image(systemName: name)
+            .font(.system(size: size * fit.scale, weight: .bold))
+            .offset(y: size * fit.drop)
+    }
+}
+
+struct NewListSticker: View {
+    let sticker: Sticker
+    var size: CGFloat = 18
+    @Environment(\.journal) private var journal
+
+    var body: some View {
+        ZStack {
+            StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: size, tilt: -4)
+            sticker.shape.symbol("plus", size: size).foregroundStyle(journal.ink(on: sticker.color))
+        }
     }
 }
 
@@ -330,25 +375,22 @@ struct CompletionSticker: View {
     @Environment(\.journal) private var journal
 
     var body: some View {
-        let mark = journal.tick(for: sticker)
+        let mark = sticker ?? Sticker(.circle, .sage)
+        let check = mark.shape.symbol("checkmark", size: size)
         Button(action: action) {
             ZStack {
                 if isCompleted {
                     ZStack {
                         StickerView(shape: mark.shape, color: journal.sticker(mark.color), size: size + 2, tilt: stickerTilt(seed))
-                        Image(systemName: "checkmark")
-                            .font(.system(size: size * 0.5, weight: .bold))
-                            .foregroundStyle(journal.ink(on: mark.color))
+                        check.foregroundStyle(journal.ink(on: mark.color))
                     }
                     .transition(.scale(scale: 0.2).combined(with: .opacity))
                 } else {
-                    StickerShape(kind: mark.shape)
-                        .stroke(journal.ink, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2.4]))
+                    StickerOutline(kind: mark.shape)
+                        .fill(journal.ink)
                         .frame(width: size, height: size)
                     if hovering {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: size * 0.45, weight: .bold))
-                            .foregroundStyle(journal.muted)
+                        check.foregroundStyle(journal.muted).scaleEffect(0.9)
                     }
                 }
             }

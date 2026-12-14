@@ -422,6 +422,10 @@ extension SelfTest {
     }
 
     func navigation() async {
+        let below = { (upper: String, lower: String) in (self.ui.frame(of: lower)?.minY ?? 0) - (self.ui.frame(of: upper)?.maxY ?? 0) }
+        check("the inbox sits with the smart lists, apart from the lists made",
+              below("sidebar-all", "sidebar-list-Tasks") < 6 && below("sidebar-list-Tasks", "sidebar-list-Work") > 12)
+
         await ui.click("sidebar-planned")
         check("sidebar selects Planned", model.selection == .planned && ui.text("pane-title") == L("Planned"))
         check("Planned shows a Today section", ui.exists("section-\(L("Today"))"))
@@ -457,7 +461,7 @@ extension SelfTest {
         let next = store.nextSticker
         await ui.click("new-list")
         await ui.pause(0.4)
-        check("the blank sticker opens a row to name the list", ui.exists("new-list-name"))
+        check("the next sticker opens a row to name the list", ui.exists("new-list-name"))
         await ui.click("new-list-sticker")
         await ui.pause(0.4)
         if let picker = ui.popover {
@@ -502,7 +506,7 @@ extension SelfTest {
         await ui.pause(0.4)
         await ui.click("group-empty-Later")
         await ui.pause(0.4)
-        check("an empty group's blank sticker opens a row in the group", model.drafting == .list(group: later) && ui.exists("new-list-name"))
+        check("an empty group's next sticker opens a row in the group", model.drafting == .list(group: later) && ui.exists("new-list-name"))
         await ui.type("Poems")
         await ui.pressReturn()
         await ui.pause(0.3)
@@ -518,7 +522,7 @@ extension SelfTest {
         await ui.pause(0.4)
         let made = store.state.groups.values.first { $0.name == "Hobbies" }
         check("Return makes the group, a plain folder", made?.icon == .folder)
-        check("an empty group shows only its blank sticker, to make or drag lists to", ui.exists("group-empty-Hobbies"))
+        check("an empty group shows only its next sticker, to make or drag lists to", ui.exists("group-empty-Hobbies"))
         check("a new group goes first among the groups", store.state.sortedGroups.first?.id == made?.id)
         await ui.snapshot("06f-empty-group")
         guard let group = made?.id else { return }
@@ -584,6 +588,10 @@ extension SelfTest {
         let sprung = await ui.drag(.list(launch), onto: "group-Projects", hover: 0.9)
         check("a folded group opens under a list that stays over it", store.state.groups[projects]?.isExpanded == true)
         check("and takes it", sprung && store.state.lists[launch]?.groupID == projects)
+
+        let alone = await ui.drag(.list(home), onto: "new-list")
+        let last = await ui.drag(.list(work), onto: "new-list")
+        check("a list dropped on the next sticker leaves its group and goes last", alone && last && store.state.lists(inGroup: nil).map(\.id) == [home, work])
     }
 
     func stackGroup() async {
@@ -611,9 +619,8 @@ extension SelfTest {
 
         let joined = await ui.drag(.list(home), onto: "sidebar-list-Launch plan")
         check("onto a list in a group it joins that group, after it", joined && store.state.lists(inGroup: projects).map(\.id) == [launch, home])
-        let groups = store.state.groups.count
         let inbox = await ui.drag(.list(work), onto: "sidebar-list-Tasks")
-        check("onto the inbox it only moves, to just after it", inbox && store.state.lists[work]?.groupID == nil && store.state.groups.count == groups)
+        check("the inbox takes no list", !inbox && store.state.lists[work]?.groupID == group)
     }
 
     func taskDrop() async {
@@ -625,6 +632,8 @@ extension SelfTest {
         let work = list(titled: "Work")?.id
         let moved = await ui.drag("task-title-Read a novel", onto: "sidebar-list-Work")
         check("a task dropped on a list moves there", moved && novel.flatMap { store.state.tasks[$0]?.listID } == work)
+        let filed = await ui.drag("task-title-Read a novel", onto: "sidebar-list-Tasks")
+        check("and on the inbox, back there", filed && novel.flatMap { store.state.tasks[$0]?.listID } == store.state.inbox?.id)
     }
 
     func rightClickMenus() async {
@@ -750,11 +759,14 @@ extension SelfTest {
         await ui.pause(1.8)
         let tile = ui.frame(of: "sidebar-list-Work")
         check("lists are stickers in slots, smart lists stamps", (tile?.height ?? 0) > 60 && ui.exists("sidebar-myDay") && ui.exists("new-list"))
+        let stamp = ui.frame(of: "sidebar-myDay"), inbox = ui.frame(of: "sidebar-list-Tasks")
+        check("the inbox is a stamp beside the smart lists, above the lists made",
+              abs((stamp?.midY ?? 0) - (inbox?.midY ?? -9)) < 1 && (inbox?.maxY ?? 0) < (tile?.minY ?? 0))
         await ui.snapshot("15-sticker-grid")
 
         await ui.click("new-list")
         await ui.pause(0.4)
-        check("the blank slot opens a row to name the list", ui.exists("new-list-name"))
+        check("the next sticker's slot opens a row to name the list", ui.exists("new-list-name"))
         await ui.type("Garden")
         await ui.pressReturn()
         await ui.pause(0.4)

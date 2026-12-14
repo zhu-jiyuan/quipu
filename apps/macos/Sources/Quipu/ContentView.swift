@@ -19,7 +19,7 @@ struct ContentView: View {
             if model.showSidebar {
                 SidebarView(model: model)
                     .frame(width: sidebarWidth)
-                PaneDivider(width: $sidebarWidth, range: 200...420, growsToRight: true)
+                PaneDivider(width: $sidebarWidth, range: 200...420, growsToRight: true, margin: journal.theme.paperMarginColor)
             }
             TaskPaneView(model: model)
                 .frame(minWidth: 320, maxWidth: .infinity)
@@ -117,21 +117,12 @@ private struct PaneDivider: View {
     @Binding var width: CGFloat
     let range: ClosedRange<CGFloat>
     let growsToRight: Bool
+    var margin: RGB?
     @State private var startWidth: CGFloat?
     @Environment(\.journal) private var journal
 
     var body: some View {
-        Rectangle()
-            .fill(.clear)
-            .frame(width: 1)
-            .overlay {
-                Path { path in
-                    path.move(to: CGPoint(x: 0.5, y: 0))
-                    path.addLine(to: CGPoint(x: 0.5, y: 4000))
-                }
-                .stroke(journal.muted.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
-            }
-            .clipped()
+        line
             .overlay {
                 Color.clear
                     .frame(width: 8)
@@ -150,5 +141,23 @@ private struct PaneDivider: View {
                             .onEnded { _ in startWidth = nil }
                     )
             }
+    }
+
+    @ViewBuilder private var line: some View {
+        if let margin {
+            Rectangle().fill(Color(margin)).frame(width: 1.5)
+        } else {
+            Rectangle()
+                .fill(.clear)
+                .frame(width: 1)
+                .overlay {
+                    Path { path in
+                        path.move(to: CGPoint(x: 0.5, y: 0))
+                        path.addLine(to: CGPoint(x: 0.5, y: 4000))
+                    }
+                    .stroke(journal.muted.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
+                }
+                .clipped()
+        }
     }
 }
