@@ -138,7 +138,8 @@ This app adds its own keys:
   it, a dashed line)
 - `stickers = true|false` and `sticker-border`
 - `sidebar = rows|grid`: a row for each list, or stickers in a grid like an album page, smart lists as
-  stamps and groups as pockets
+  stamps and groups as pockets. The stamps stand evenly apart in one row, their names a size smaller
+  if need be; in a sidebar too narrow for that, they take the grid's columns
 
 A theme changes only the look; what each click and drag does is the same in all of them. A Ghostty
 theme has none of these keys, so it gets plain paper, flat stickers and rows. The built-in

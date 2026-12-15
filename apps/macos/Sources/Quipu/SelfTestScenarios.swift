@@ -896,6 +896,10 @@ extension SelfTest {
         let stamp = ui.frame(of: "sidebar-myDay"), inbox = ui.frame(of: "sidebar-list-Tasks")
         check("the inbox is a stamp beside the smart lists, above the lists made",
               abs((stamp?.midY ?? 0) - (inbox?.midY ?? -9)) < 1 && (inbox?.maxY ?? 0) < (tile?.minY ?? 0))
+        let stamps = (SmartList.all.map { "sidebar-\($0.container.smartKey ?? "")" } + ["sidebar-list-Tasks"])
+            .compactMap { ui.frame(of: $0)?.midX }.sorted()
+        let steps = zip(stamps, stamps.dropFirst()).map { $1 - $0 }
+        check("the stamps stand evenly apart, whatever their names", stamps.count > 2 && (steps.max() ?? 0) - (steps.min() ?? 9) < 1)
         await ui.snapshot("15-sticker-grid")
         await ui.click("sidebar-list-Work")
         await ui.click("sidebar-list-Home", with: .command)

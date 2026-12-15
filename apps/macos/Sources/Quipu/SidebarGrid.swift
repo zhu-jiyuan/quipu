@@ -18,8 +18,9 @@ extension SidebarView {
         let order = store.state.sidebarItems
         return VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 2) { stamps }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 54), spacing: 2)], spacing: 2) { stamps }
+                EvenRow { stamps(labelSize: 11) }
+                EvenRow { stamps(labelSize: 10) }
+                LazyVGrid(columns: columns, spacing: 4) { stamps(labelSize: 11) }
             }
             ForEach(shelves(order)) { shelf in
                 switch shelf {
@@ -63,16 +64,18 @@ extension SidebarView {
         }
     }
 
-    @ViewBuilder private var stamps: some View {
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: 4), count: 3) }
+
+    @ViewBuilder private func stamps(labelSize: CGFloat) -> some View {
         ForEach(SmartList.all.filter { queries.isVisible($0.container) }, id: \.container) { smart in
-            Tile(model: model, spot: spot(smart.container), isStamp: true) {
+            Tile(model: model, spot: spot(smart.container), isStamp: true, labelSize: labelSize) {
                 IconSticker(symbol: smart.icon, color: smart.color, size: 28, tilt: stickerTilt(smart.icon, range: 5))
             } actions: {
                 smartMenu(smart.container)
             }
         }
         if let inbox = store.state.inbox, queries.isVisible(.list(inbox.id)) {
-            Tile(model: model, spot: spot(inbox, in: nil, among: []), isStamp: true) {
+            Tile(model: model, spot: spot(inbox, in: nil, among: []), isStamp: true, labelSize: labelSize) {
                 StickerView(shape: inbox.sticker.shape, color: journal.sticker(inbox.sticker.color), size: 28, tilt: stickerTilt(inbox.id, range: 4))
             } actions: {
                 listMenu(inbox)
@@ -81,7 +84,7 @@ extension SidebarView {
     }
 
     private func tiles(_ lists: [TaskList], in group: ListGroup?, among order: [SidebarItem]) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+        LazyVGrid(columns: columns, spacing: 4) {
             ForEach(lists) { list in
                 let spot = spot(list, in: group, among: order)
                 Tile(model: model, spot: spot) {
@@ -126,6 +129,7 @@ private struct Tile<Icon: View, Actions: View>: View {
     let model: AppModel
     let spot: SidebarSpot
     var isStamp = false
+    var labelSize: CGFloat = 12
     @ViewBuilder let icon: Icon
     @ViewBuilder let actions: Actions
     @State private var hovering = false
@@ -140,7 +144,7 @@ private struct Tile<Icon: View, Actions: View>: View {
                 }
                 .scaleEffect(hovering ? 1.08 : 1)
             Text(spot.title)
-                .font(.system(size: isStamp ? 11 : 12))
+                .font(.system(size: labelSize))
                 .fontWeight(spot.isCurrent ? .semibold : .regular)
                 .lineLimit(1)
                 .fixedSize(horizontal: isStamp, vertical: false)
@@ -167,6 +171,25 @@ private struct Tile<Icon: View, Actions: View>: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
         .testID(spot.testID, value: spot.isPicked ? "picked" : nil)
         .pickFrame(spot.item)
+    }
+}
+
+private struct EvenRow: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let step = zip(sizes, sizes.dropFirst()).map { ($0.width + $1.width) / 2 }.max() ?? 0
+        let narrowest = step * CGFloat(max(sizes.count - 1, 0)) + ((sizes.first?.width ?? 0) + (sizes.last?.width ?? 0)) / 2
+        return CGSize(width: max(narrowest, proposal.width ?? 0), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        guard let first = sizes.first, let last = sizes.last else { return }
+        let start = bounds.minX + first.width / 2
+        let step = sizes.count > 1 ? (bounds.maxX - last.width / 2 - start) / CGFloat(sizes.count - 1) : 0
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: start + step * CGFloat(index), y: bounds.midY), anchor: .center, proposal: ProposedViewSize(sizes[index]))
+        }
     }
 }
 
