@@ -70,9 +70,6 @@ struct SettingsView: View {
                 ForEach(SmartList.all.dropFirst(), id: \.container) { smartToggle($0.container.smartKey ?? "", $0.title) }
                 Toggle(L("Hide list when empty"), isOn: $store.settings.hideEmptySmartLists)
             }
-            Section(L("My Day")) {
-                Toggle(L("Auto populate tasks in My Day"), isOn: $store.settings.autoPopulateMyDay)
-            }
         }
         .formStyle(.grouped)
     }

@@ -1,35 +1,71 @@
 import SwiftUI
 import TodoCore
 
+private enum Shelf: Identifiable {
+    case lists([TaskList])
+    case group(ListGroup)
+
+    var id: ID {
+        switch self {
+        case .lists(let lists): lists[0].id
+        case .group(let group): group.id
+        }
+    }
+}
+
 extension SidebarView {
     var grid: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let order = store.state.sidebarItems
+        return VStack(alignment: .leading, spacing: 8) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 2) { stamps }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 54), spacing: 2)], spacing: 2) { stamps }
             }
-            tiles(store.state.lists(inGroup: nil), in: nil)
-            if model.drafting == .list(group: nil) {
-                DraftRow(model: model, draft: .list(group: nil))
+            ForEach(shelves(order)) { shelf in
+                switch shelf {
+                case .lists(let lists): tiles(lists, in: nil, among: order)
+                case .group(let group): pocket(group, among: order)
+                }
             }
             if model.drafting == .group {
                 DraftRow(model: model, draft: .group)
             }
-            ForEach(store.state.sortedGroups) { group in
-                let lists = store.state.lists(inGroup: group.id)
-                VStack(alignment: .leading, spacing: 4) {
-                    GroupHeader(model: model, group: group, lists: lists) { groupMenu(group) }
-                    if group.isExpanded {
-                        tiles(lists, in: group)
-                        if model.drafting == .list(group: group.id) {
-                            DraftRow(model: model, draft: .list(group: group.id))
-                        }
-                    }
+        }
+    }
+
+    private func shelves(_ order: [SidebarItem]) -> [Shelf] {
+        order.reduce(into: []) { shelves, item in
+            switch item {
+            case .group(let id):
+                if let group = store.state.groups[id] { shelves.append(.group(group)) }
+            case .list(let id):
+                guard let list = store.state.lists[id] else { return }
+                if case .lists(let run) = shelves.last {
+                    shelves[shelves.count - 1] = .lists(run + [list])
+                } else {
+                    shelves.append(.lists([list]))
                 }
-                .padding(5)
-                .background(Pocket(color: group.color, targeted: model.sidebarDrop == .intoGroup(group.id)))
-                .padding(.vertical, 2)
             }
+        }
+    }
+
+    private func pocket(_ group: ListGroup, among order: [SidebarItem]) -> some View {
+        let lists = store.state.lists(inGroup: group.id)
+        let index = order.firstIndex(of: .group(group.id))
+        return VStack(alignment: .leading, spacing: 4) {
+            GroupHeader(model: model, group: group, lists: lists, index: index) { groupMenu(group) }
+            if group.isExpanded {
+                tiles(lists, in: group, among: lists.map { .list($0.id) })
+                if model.drafting == .list(group: group.id) {
+                    DraftRow(model: model, draft: .list(group: group.id))
+                }
+            }
+        }
+        .padding(5)
+        .background(Pocket(color: group.color, targeted: model.sidebarDrop == .intoGroup(group.id)))
+        .padding(.vertical, 2)
+        .overlay(alignment: .top) {
+            if isInsert(before: index) { InsertionLine().offset(y: -6) }
         }
     }
 
@@ -51,10 +87,10 @@ extension SidebarView {
         }
     }
 
-    private func tiles(_ lists: [TaskList], in group: ListGroup?) -> some View {
+    private func tiles(_ lists: [TaskList], in group: ListGroup?, among order: [SidebarItem]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
             ForEach(lists) { list in
-                let spot = spot(list, in: group, among: lists)
+                let spot = spot(list, in: group, among: order)
                 Tile(model: model, spot: spot) {
                     StickerView(shape: list.sticker.shape, color: journal.sticker(list.sticker.color), size: 30, tilt: spot.isCurrent ? -6 : stickerTilt(list.id, range: 4))
                 } actions: {
@@ -62,14 +98,14 @@ extension SidebarView {
                 }
                 .modifier(ListSpot(model: model, list: list))
             }
-            if model.drafting != .list(group: group?.id), group == nil || lists.isEmpty { NewListTile(model: model, group: group) }
+            if let group, lists.isEmpty, model.drafting != .list(group: group.id) { NewListTile(model: model, group: group) }
         }
     }
 }
 
 private struct NewListTile: View {
     @Bindable var model: AppModel
-    let group: ListGroup?
+    let group: ListGroup
     @State private var hovering = false
     @Environment(\.journal) private var journal
 
@@ -78,7 +114,7 @@ private struct NewListTile: View {
         VStack(spacing: 6) {
             NewListSticker(sticker: model.store.nextSticker, size: 30)
                 .scaleEffect(hovering ? 1.08 : 1)
-            Text(spot.isTargeted ? spot.dropText : group == nil ? L("New list") : L("Drag here"))
+            Text(spot.isTargeted ? spot.dropText : L("Drag here"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(spot.isTargeted ? journal.inkBlue : journal.muted)
                 .lineLimit(1)
@@ -121,12 +157,6 @@ private struct Tile<Icon: View, Actions: View>: View {
         .frame(height: isStamp ? nil : 72)
         .padding(.vertical, isStamp ? 6 : 0)
         .background { SlotBackground(isCurrent: spot.isCurrent, hovering: hovering) }
-        .overlay(alignment: .topTrailing) {
-            if !isStamp {
-                MoreButton { actions }
-                    .opacity(hovering ? 1 : 0)
-            }
-        }
         .dropOutline(spot.isTarget, RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(alignment: .bottom) {
             if let hint = spot.hint { DropHint(text: hint, compact: true).offset(y: 9) }

@@ -460,9 +460,13 @@ extension SelfTest {
 
     func newList() async {
         let next = store.nextSticker
+        let bar = ui.frame(of: "new-list"), lowest = ui.frame(of: "sidebar-list-Launch plan"), field = ui.frame(of: "add-task-field")
+        check("the next sticker sits at the foot of the sidebar, under every group", (bar?.minY ?? 0) > (lowest?.maxY ?? .infinity))
+        check("on the line of the add field", abs((bar?.midY ?? 0) - (field?.midY ?? -9)) < 1)
         await ui.click("new-list")
         await ui.pause(0.4)
         check("the next sticker opens a row to name the list", ui.exists("new-list-name"))
+        check("in its own place", abs((ui.frame(of: "new-list-name")?.midY ?? 0) - (bar?.midY ?? -9)) < 2)
         await ui.click("new-list-sticker")
         await ui.pause(0.4)
         if let picker = ui.popover {
@@ -482,6 +486,7 @@ extension SelfTest {
         check("Return makes the list with the typed name", reading != nil)
         check("with the sticker picked", reading.flatMap { store.state.lists[$0]?.sticker.shape } != next.shape)
         check("and opens it", reading.map { model.selection == .list($0) } ?? false)
+        check("at the foot of the sidebar, under every group", reading.map { store.state.sidebarItems.last == .list($0) } ?? false)
         check("and the row is gone", !ui.exists("new-list-name"))
         await ui.type("Read a novel")
         await ui.pressReturn()
@@ -524,7 +529,7 @@ extension SelfTest {
         let made = store.state.groups.values.first { $0.name == "Hobbies" }
         check("Return makes the group, a plain folder", made?.icon == .folder)
         check("an empty group shows only its next sticker, to make or drag lists to", ui.exists("group-empty-Hobbies"))
-        check("a new group goes first among the groups", store.state.sortedGroups.first?.id == made?.id)
+        check("a new group goes last, at the foot of the sidebar", made.map { store.state.sidebarItems.last == .group($0.id) } ?? false)
         await ui.snapshot("06f-empty-group")
         guard let group = made?.id else { return }
 
@@ -593,6 +598,16 @@ extension SelfTest {
         let alone = await ui.drag(.list(home), onto: "new-list")
         let last = await ui.drag(.list(work), onto: "new-list")
         check("a list dropped on the next sticker leaves its group and goes last", alone && last && store.state.lists(inGroup: nil).map(\.id) == [home, work])
+        let again = await ui.drag(.list(home), onto: "new-list")
+        check("one outside any group goes to the foot too", again && store.state.sidebarItems == [.group(projects), .list(work), .list(home)])
+        let sunk = await ui.drag(.group(projects), onto: "new-list")
+        check("and so does a group", sunk && store.state.sidebarItems == [.list(work), .list(home), .group(projects)])
+        let raised = await ui.drag(.group(projects), onto: "sidebar-list-Home", offset: -8)
+        check("a group dragged by its row goes where the line shows, among the lists",
+              raised && store.state.sidebarItems == [.list(work), .group(projects), .list(home)])
+        let ahead = await ui.drag(.list(home), onto: "group-Projects", offset: -10)
+        check("a list dropped on a group row's top edge goes before the group",
+              ahead && store.state.sidebarItems == [.list(work), .list(home), .group(projects)])
     }
 
     func stackGroup() async {
@@ -605,8 +620,8 @@ extension SelfTest {
         let group = store.state.lists[work]?.groupID
         check("a list dropped on the middle of another makes a group of the two",
               stacked && group != nil && group != projects && store.state.lists[home]?.groupID == group)
-        check("the new group comes first among the groups, the list dropped on first in it",
-              store.state.sortedGroups.first?.id == group && group.map { store.state.lists(inGroup: $0).map(\.id) } == [work, home])
+        check("the new group takes the place of the list dropped on, which comes first in it",
+              group.map { store.state.sidebarItems.first == .group($0) && store.state.lists(inGroup: $0).map(\.id) == [work, home] } ?? false)
         if let card = ui.popover {
             await ui.snapshot("06g-stacked-group", of: card)
             ui.selectAll(in: card)
@@ -641,8 +656,8 @@ extension SelfTest {
         check("a list's right click offers moving it", ui.contextMenu("sidebar-list-Work").contains(L("Move list to...")))
         check("a group's right click offers editing it", ui.contextMenu("group-Projects").contains(L("Edit…")))
         check("a smart list's right click can hide it", ui.contextMenu("sidebar-important").contains(L("Hide from sidebar")))
-        if let search = ui.frame(of: "search-field") {
-            let blank = NSPoint(x: search.midX, y: 40)
+        if let bar = ui.frame(of: "new-list") {
+            let blank = NSPoint(x: bar.midX, y: ui.window.frame.height - (bar.minY - 20))
             check("the sidebar's blank space offers a new list and group", ui.contextMenu(at: blank).contains(L("New group")))
         }
         if let pane = ui.frame(of: "task-list") {
@@ -767,7 +782,7 @@ extension SelfTest {
 
         await ui.click("new-list")
         await ui.pause(0.4)
-        check("the next sticker's slot opens a row to name the list", ui.exists("new-list-name"))
+        check("the next sticker at the foot opens a row to name the list", ui.exists("new-list-name"))
         await ui.type("Garden")
         await ui.pressReturn()
         await ui.pause(0.4)

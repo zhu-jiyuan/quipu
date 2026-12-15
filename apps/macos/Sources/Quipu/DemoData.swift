@@ -14,7 +14,7 @@ enum DemoData {
         let launch = store.createList(title: "Launch plan", group: group, sticker: Sticker(.star, .butter))
 
         let report = store.addTask(title: "Finish the quarterly report", to: .list(work))!
-        store.toggleMyDay([report])
+        store.put([report], into: .myDay)
         store.toggleImportant([report])
         store.setDueDay(today, tasks: [report])
         store.addStep(title: "Collect the numbers", task: report)
@@ -25,7 +25,7 @@ enum DemoData {
 
         let standup = store.addTask(title: "Team standup", to: .list(work))!
         store.setRecurrence(.weekdaysOnly, task: standup)
-        store.toggleMyDay([standup])
+        store.put([standup], into: .myDay)
 
         store.addTask(title: "Review the design doc", to: .list(work))
         let overdue = store.addTask(title: "Send the invoice", to: .list(work))!

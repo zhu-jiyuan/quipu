@@ -50,7 +50,10 @@ apps/cli (quipu)                 the command line and its Claude Code skill, on 
 
 **Document model.** `TodoState` (Models.swift) is one value-type struct holding every group, list, task,
 step and attachment in `[ID: T]` dictionaries. IDs are lowercase UUID strings. `Day` is a calendar date
-value (not a `Date`); My Day membership is `task.committedDay == today`, so My Day empties overnight.
+value (not a `Date`); a task is in My Day when `task.committedDay == today`, or when it is due today and
+was not removed today (`Queries.isInMyDay`), so My Day empties overnight. The lists outside groups and
+the groups share one order by `position` (`TodoState.sidebarItems`); a list in a group is ordered
+within it.
 
 **Single mutation path.** `TodoStore` is the `@Observable` source of truth. Every change must go through
 `mutate { state in ... }`, which:
@@ -68,8 +71,8 @@ So undo/redo and persistence come for free; never write to the database or `stat
 SQLite's `data_version` tells a connection that another one committed; the app also looks every second
 (`refreshIfChangedElsewhere`, from `AppModel`), so another program's change shows without a restart.
 Store methods also encode container semantics (e.g. `addTask` in Important stars, in Planned dues today,
-smart lists file into the inbox) and what a drop means (`put(_:into:)`, `moveList`, `stackList`), so the
-app only says what was dropped where.
+smart lists file into the inbox) and what a drop means (`put(_:into:)`, `moveList`, `moveGroup`,
+`stackList`), so the app only says what was dropped where.
 
 **Reads.** `Queries` (built from state + settings + today) computes smart lists, sorting, Planned date
 buckets, My Day suggestions, grouped search and the recap of a period (`Recap.swift`). Keep derived
@@ -179,12 +182,15 @@ layout and what both layouts share, SidebarGrid.swift the grid layout, SidebarCa
 for a name and look, SmartList.swift the smart lists' names, icons and colours. A place to go to is a
 `SidebarSpot` (its title, count, whether it is current or a drop target, what a drop on it does), built
 once in `SidebarView` and only drawn by a row or a tile. Drops go through `SidebarDropDelegate`
-(SidebarDrops.swift). What is dragged is a `Dragged` (tasks or a list, with its text form), noted by
-`model.beginDrag` as a drag starts (a list row's `onDrag`, a task row's `itemProvider`), since a row has
-to answer before the dragged text can be read; `model.drop(_:on:)` hands it to the store. A row answers
-by `RowZone`: its edges (a tile's left and right) insert before or after it, its middle stacks a list
-onto it to make a group. The inbox is drawn with the smart lists and, like them, takes only tasks; a
-next sticker takes a list. In the task list, still a List, a drag modifier placed after
+(SidebarDrops.swift). What is dragged is a `Dragged` (tasks, a list or a group, with its text form),
+noted by `model.beginDrag` as a drag starts (a list row's or a group header's `onDrag`, a task row's
+`itemProvider`), since a row has to answer before the dragged text can be read; `model.drop(_:on:)`
+hands it to the store. A row answers by `RowZone`: its edges (a tile's left and right) insert before
+or after it, its middle stacks a list onto it to make a group; a group header's top edge puts what is
+dragged before the group, the rest takes a list in. Both layouts draw `TodoState.sidebarItems` in
+order, the grid as runs of tiles with a group's pocket between them. The inbox is drawn with the smart
+lists and, like them, takes only tasks; a next sticker takes a list, and the bar at the foot a group
+too. In the task list, still a List, a drag modifier placed after
 `listRowBackground` hides the background.
 
 **Self-test.** `#if DEBUG`, in three parts: `SelfTest` picks the scenarios, runs each from the seeded

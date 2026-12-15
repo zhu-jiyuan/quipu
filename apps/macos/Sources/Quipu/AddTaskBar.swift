@@ -3,6 +3,9 @@ import SwiftUI
 import TodoCore
 
 struct AddTaskBar: View {
+    static let height: CGFloat = 44
+    static let bottomPadding: CGFloat = 18
+
     @Bindable var model: AppModel
     let container: Container
 
@@ -40,7 +43,7 @@ struct AddTaskBar: View {
         .animation(.snappy(duration: 0.25), value: drafting != nil)
         .padding(.horizontal, 18)
         .padding(.top, 8)
-        .padding(.bottom, 18)
+        .padding(.bottom, Self.bottomPadding)
         .onChange(of: text) {
             if text.isEmpty {
                 ignored = []
@@ -85,7 +88,7 @@ struct AddTaskBar: View {
             }
         }
         .padding(.horizontal, 6)
-        .frame(height: 44)
+        .frame(height: Self.height)
         .overlay(alignment: .bottom) {
             Rectangle().fill(text.isEmpty ? journal.ink.opacity(0.32) : journal.inkBlue).frame(height: text.isEmpty ? 1.5 : 2)
         }

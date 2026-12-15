@@ -70,26 +70,32 @@ time of their own, so they count with their task.
 Every list has a sticker, a shape in one of the five sticker colours; a group is a folder sticker in a
 colour with an icon on it. Tasks, the inbox that takes what is added without a list, sits with the smart
 lists, apart from the lists made: its sticker can be changed, but it cannot be renamed, moved, grouped
-or put away. One rule per gesture:
+or put away. The lists outside groups and the groups share one order, which is yours: drag either
+anywhere. One rule per gesture:
 
 - Click a list to open it; click anywhere on a group's row to fold or unfold it.
-- The next sticker after the lists, the one a new list will get with a plus on it, makes a list
-  (⌘L). Under the pointer a group's header shows a small one for a list in that group, and an empty
-  group holds only its next sticker. The new list is named in a row where it will live; a click
-  on its sticker picks another. Return makes it and opens it ready for its first task; Escape drops it;
-  clicking elsewhere makes it too. Shapes and colours come in turn.
-- A list dropped onto the middle of another makes a group of the two, named on the group's card that
-  opens with it. Onto a list in a group it joins that group. ⇧⌘L, a right click below the rows, or a
-  list's Move list to › New group… make a group too. A new group goes first among the groups.
+- The bar at the foot of the sidebar, on the line of the add field, makes a list (⌘L). It shows the
+  sticker the new list will get, with a plus on it, and turns into the row where the list is named; a
+  click on its sticker picks another. Return makes it at the very bottom, under everything, and opens
+  it ready for its first task; Escape drops it; clicking elsewhere makes it too. Under the pointer a
+  group's header shows a small next sticker for a list in that group, named in a row where it will
+  live, and an empty group holds only its next sticker. Shapes and colours come in turn.
+- A list dropped onto the middle of another makes a group of the two in that list's place, named on
+  the group's card that opens with it. Onto a list in a group it joins that group. ⇧⌘L or a right
+  click below the rows makes a group at the very bottom, named there; a list's Move list to › New
+  group… makes one where the list was (after its group, if it was in one). Ungroup lists leaves the
+  lists where the group was.
 - Edit… opens a card by the row for the name, colour and shape (a group: icon). Picks show at once;
   Revert, or Escape, puts it back.
-- Under the pointer, ⋯ takes the place of the count and opens the same menu as a right click. A right
-  click below the rows makes a list or a group, or brings back hidden smart lists.
-- Dragging a list shows what a drop would do: near a row's top or bottom edge it goes before or after
-  that row, in or out of a group; onto a group's row it goes in, lighting up the whole group, and a
-  folded one opens if the drag stays; onto the next sticker after the lists it goes last, out of its
-  group. Tasks go onto a list to move there, or onto My Day, Important, Planned or Completed to do what
-  that list means; anywhere else they are refused.
+- A right click on a row opens its menu. A right click below the rows makes a list or a group, or
+  brings back hidden smart lists.
+- Dragging a list, or a group by its row, shows what a drop would do: near a row's top or bottom edge
+  it goes before or after that row, a list in or out of a group, a group only among the rows outside
+  groups; near the top edge of a group's row it goes before the group. Onto the rest of a group's row
+  a list goes in, lighting up the whole group, and a folded one opens if the drag stays. Onto the bar
+  at the foot either goes to the very bottom, a list leaving its group. Tasks go onto a list to move
+  there, or onto My Day, Important, Planned or Completed to do what that list means; anywhere else
+  they are refused.
 
 A group is a little stack of paper in its colour with its lists on the top sheet; folded, its lists'
 stickers lie fanned out and the number is what is left to do in them. The current list wears a strip of

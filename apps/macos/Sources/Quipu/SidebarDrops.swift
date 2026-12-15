@@ -7,11 +7,13 @@ import TodoCore
 enum Dragged: Equatable {
     case tasks([ID])
     case list(ID)
+    case group(ID)
 
     var payload: String {
         switch self {
         case .tasks(let ids): "todo-task:" + ids.joined(separator: ",")
         case .list(let id): "todo-list:" + id
+        case .group(let id): "todo-group:" + id
         }
     }
 
@@ -20,6 +22,7 @@ enum Dragged: Equatable {
         switch (parts.first, parts.count) {
         case ("todo-task", 2): self = .tasks(parts[1].components(separatedBy: ","))
         case ("todo-list", 2): self = .list(parts[1])
+        case ("todo-group", 2): self = .group(parts[1])
         default: return nil
         }
     }

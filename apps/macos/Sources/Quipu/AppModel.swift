@@ -157,8 +157,12 @@ final class AppModel {
             if queries.count(.completed) > done { playCompletionSound() }
         case (.intoGroup(let group), .list(let id)):
             store.moveList(id, toGroup: group)
+        case (.intoGroup(nil), .group(let id)):
+            store.moveGroup(id)
         case (.insert(let group, let index), .list(let id)):
             store.moveList(id, toGroup: group, at: index)
+        case (.insert(nil, let index), .group(let id)):
+            store.moveGroup(id, at: index)
         case (.stack(let target), .list(let id)):
             if let group = store.stackList(id, onto: target, groupName: L("Untitled group")) { edit(.group(group)) }
         default:

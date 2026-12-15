@@ -611,12 +611,32 @@ public final class TodoStore {
 
     public func moveList(_ id: ID, toGroup group: ID?, at index: Int? = nil) {
         guard state.lists[id]?.isInbox == false else { return }
-        let shown = state.lists(inGroup: group).map(\.id)
-        var ids = shown.filter { $0 != id }
-        ids.insert(id, at: shown.prefix(max(index ?? shown.count, 0)).filter { $0 != id }.count)
+        let order = placing(.list(id), in: group, at: index)
         mutate { state in
             state.lists[id]?.groupID = group
-            for (position, id) in ids.enumerated() { state.lists[id]?.position = Double(position) }
+            Self.number(order, in: &state)
+        }
+    }
+
+    public func moveGroup(_ id: ID, at index: Int? = nil) {
+        guard state.groups[id] != nil else { return }
+        let order = placing(.group(id), in: nil, at: index)
+        mutate { Self.number(order, in: &$0) }
+    }
+
+    private func placing(_ item: SidebarItem, in group: ID?, at index: Int?) -> [SidebarItem] {
+        let shown = group.map { state.lists(inGroup: $0).map { SidebarItem.list($0.id) } } ?? state.sidebarItems
+        var order = shown.filter { $0 != item }
+        order.insert(item, at: shown.prefix(max(index ?? shown.count, 0)).filter { $0 != item }.count)
+        return order
+    }
+
+    private static func number(_ order: [SidebarItem], in state: inout TodoState) {
+        for (position, item) in order.enumerated() {
+            switch item {
+            case .list(let id): state.lists[id]?.position = Double(position)
+            case .group(let id): state.groups[id]?.position = Double(position)
+            }
         }
     }
 
@@ -644,23 +664,25 @@ public final class TodoStore {
     @discardableResult
     public func groupLists(_ ids: [ID], name: String) -> ID? {
         let lists = ids.compactMap { state.lists[$0] }.filter { !$0.isInbox && !$0.isArchived }
-        guard !lists.isEmpty else { return nil }
+        guard let first = lists.first else { return nil }
         let group = newGroup(name: name, color: nil, icon: .folder)
+        let holder = first.groupID.map(SidebarItem.group) ?? .list(first.id)
+        var order = state.sidebarItems
+        order.insert(.group(group.id), at: order.firstIndex(of: holder).map { $0 + 1 } ?? order.count)
+        order.removeAll { item in lists.contains { .list($0.id) == item } }
         mutate { state in
             state.groups[group.id] = group
             for (position, list) in lists.enumerated() {
                 state.lists[list.id]?.groupID = group.id
                 state.lists[list.id]?.position = Double(position)
             }
+            Self.number(order, in: &state)
         }
         return group.id
     }
 
     private func newGroup(name: String, color: Sticker.Color?, icon: ListGroup.Icon) -> ListGroup {
-        ListGroup(
-            name: name, position: (state.groups.values.map(\.position).min() ?? 1) - 1,
-            color: color ?? nextGroupColor, icon: icon
-        )
+        ListGroup(name: name, position: nextSidebarPosition(group: nil), color: color ?? nextGroupColor, icon: icon)
     }
 
     public func setGroupLook(_ id: ID, color: Sticker.Color, icon: ListGroup.Icon) {
@@ -677,14 +699,12 @@ public final class TodoStore {
 
     public func ungroup(_ id: ID) {
         guard state.groups[id] != nil else { return }
-        let base = nextSidebarPosition(group: nil)
+        let freed = state.lists(inGroup: id) + state.archivedLists.filter { $0.groupID == id }
+        let order = state.sidebarItems.flatMap { $0 == .group(id) ? freed.map { .list($0.id) } : [$0] }
         mutate { state in
-            for (offset, list) in state.lists(inGroup: id).enumerated() {
-                state.lists[list.id]?.groupID = nil
-                state.lists[list.id]?.position = base + Double(offset)
-            }
-            for list in state.archivedLists where list.groupID == id { state.lists[list.id]?.groupID = nil }
+            for list in freed { state.lists[list.id]?.groupID = nil }
             state.groups[id] = nil
+            Self.number(order, in: &state)
         }
     }
 

@@ -315,6 +315,11 @@ public struct Attachment: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
+public enum SidebarItem: Hashable, Sendable {
+    case list(ID)
+    case group(ID)
+}
+
 public struct TodoState: Equatable, Sendable {
     public var groups: [ID: ListGroup] = [:]
     public var lists: [ID: TaskList] = [:]
@@ -351,5 +356,11 @@ public struct TodoState: Equatable, Sendable {
 
     public var sortedGroups: [ListGroup] {
         groups.values.sorted { ($0.position, $0.id) < ($1.position, $1.id) }
+    }
+
+    public var sidebarItems: [SidebarItem] {
+        let lists = lists(inGroup: nil).map { ($0.position, $0.id, SidebarItem.list($0.id)) }
+        let groups = groups.values.map { ($0.position, $0.id, SidebarItem.group($0.id)) }
+        return (lists + groups).sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
     }
 }

@@ -16,7 +16,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var recognizeDates = true
     public var removeDateText = true
     public var openDetailOnCreate = false
-    public var autoPopulateMyDay = false
     public var hideEmptySmartLists = false
     public var showMenuBarIcon = false
     public var badge = BadgeMode.myDay

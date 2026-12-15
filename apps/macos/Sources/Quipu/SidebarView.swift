@@ -2,11 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import TodoCore
 
-enum SidebarItem: Hashable {
-    case list(ID)
-    case group(ID)
-}
-
 enum SidebarDraft: Hashable {
     case list(group: ID?)
     case group
@@ -57,9 +52,23 @@ struct SidebarView: View {
                     DispatchQueue.main.async { withAnimation { proxy.scrollTo(DraftRow.id) } }
                 }
             }
+            newListBar
         }
         .padding(.top, Self.trafficLightsHeight)
         .onChange(of: model.focusSearch) { searchFocused = true }
+    }
+
+    private var newListBar: some View {
+        Group {
+            if model.drafting == .list(group: nil) {
+                DraftRow(model: model, draft: .list(group: nil))
+            } else {
+                NewListRow(model: model, group: nil)
+            }
+        }
+        .frame(height: AddTaskBar.height)
+        .padding(.horizontal, 14)
+        .padding(.bottom, AddTaskBar.bottomPadding)
     }
 
     @ViewBuilder private var rows: some View {
@@ -67,7 +76,7 @@ struct SidebarView: View {
     }
 
     private var list: some View {
-        let top = store.state.lists(inGroup: nil)
+        let order = store.state.sidebarItems
         return VStack(alignment: .leading, spacing: 2) {
             ForEach(SmartList.all.filter { queries.isVisible($0.container) }, id: \.container) { smart in
                 Row(model: model, spot: spot(smart.container), tint: smart.color) {
@@ -78,17 +87,15 @@ struct SidebarView: View {
             }
             if let inbox = store.state.inbox { listRow(inbox, among: []) }
             Spacer().frame(height: 12)
-            ForEach(top) { listRow($0, among: top) }
-            if model.drafting == .list(group: nil) {
-                DraftRow(model: model, draft: .list(group: nil))
-            } else {
-                NewListRow(model: model, group: nil)
+            ForEach(order, id: \.self) { item in
+                switch item {
+                case .list(let id): if let list = store.state.lists[id] { listRow(list, among: order) }
+                case .group(let id): if let group = store.state.groups[id] { groupBlock(group, among: order) }
+                }
             }
-            Spacer().frame(height: 8)
             if model.drafting == .group {
                 DraftRow(model: model, draft: .group)
             }
-            ForEach(store.state.sortedGroups) { groupBlock($0) }
         }
     }
 
@@ -116,10 +123,10 @@ struct SidebarView: View {
         .padding(.bottom, 10)
     }
 
-    private func listRow(_ list: TaskList, in group: ListGroup? = nil, among lists: [TaskList]) -> some View {
-        Row(model: model, spot: spot(list, in: group, among: lists), tint: list.sticker.color, inGroup: group != nil, hasMore: true) {
+    private func listRow(_ list: TaskList, in group: ListGroup? = nil, among order: [SidebarItem]) -> some View {
+        Row(model: model, spot: spot(list, in: group, among: order), tint: list.sticker.color, inGroup: group != nil) {
             StickerView(shape: list.sticker.shape, color: journal.sticker(list.sticker.color), size: 18, tilt: stickerTilt(list.id))
-                .frame(width: 22)
+                .frame(width: 22, height: 22)
         } actions: {
             listMenu(list)
         }
@@ -142,8 +149,8 @@ struct SidebarView: View {
         )
     }
 
-    func spot(_ list: TaskList, in group: ListGroup?, among lists: [TaskList]) -> SidebarSpot {
-        let index = lists.firstIndex { $0.id == list.id }
+    func spot(_ list: TaskList, in group: ListGroup?, among order: [SidebarItem]) -> SidebarSpot {
+        let index = order.firstIndex(of: .list(list.id))
         let insert = { (place: Int) in model.sidebarDrop == .insert(group: group?.id, index: place) }
         let stacked = model.sidebarDrop == .stack(onto: list.id)
         var spot = spot(.list(list.id))
@@ -151,7 +158,7 @@ struct SidebarView: View {
         spot.isTarget = spot.isTarget || stacked
         spot.hint = stacked ? group.map { L("Into “%@”", $0.name) } ?? L("Stack to make a group") : nil
         spot.lineBefore = index.map(insert) ?? false
-        spot.lineAfter = index.map { $0 == lists.count - 1 && insert(lists.count) } ?? false
+        spot.lineAfter = index.map { $0 == order.count - 1 && insert(order.count) } ?? false
         spot.drop = { dragged, zone in
             switch dragged {
             case .tasks: return .ontoList(.list(list.id))
@@ -159,17 +166,26 @@ struct SidebarView: View {
                 guard let index else { return nil }
                 if zone == .middle, id != list.id { return .stack(onto: list.id) }
                 return .insert(group: group?.id, index: zone == .above ? index : index + 1)
+            case .group:
+                guard let index, group == nil, zone != .middle else { return nil }
+                return .insert(group: nil, index: zone == .above ? index : index + 1)
             }
         }
         return spot
     }
 
-    @ViewBuilder private func groupBlock(_ group: ListGroup) -> some View {
+    func isInsert(before index: Int?) -> Bool {
+        index.map { model.sidebarDrop == .insert(group: nil, index: $0) } ?? false
+    }
+
+    @ViewBuilder private func groupBlock(_ group: ListGroup, among order: [SidebarItem]) -> some View {
         let lists = store.state.lists(inGroup: group.id)
+        let index = order.firstIndex(of: .group(group.id))
         VStack(alignment: .leading, spacing: 2) {
-            GroupHeader(model: model, group: group, lists: lists) { groupMenu(group) }
+            GroupHeader(model: model, group: group, lists: lists, index: index) { groupMenu(group) }
             if group.isExpanded {
-                ForEach(lists) { listRow($0, in: group, among: lists) }
+                let inside = lists.map { SidebarItem.list($0.id) }
+                ForEach(lists) { listRow($0, in: group, among: inside) }
                 if model.drafting == .list(group: group.id) {
                     DraftRow(model: model, draft: .list(group: group.id))
                 } else if lists.isEmpty {
@@ -181,15 +197,16 @@ struct SidebarView: View {
         .background(PaperStack(color: group.color, targeted: model.sidebarDrop == .intoGroup(group.id)))
         .padding(.vertical, 4)
         .padding(.trailing, 3)
+        .overlay(alignment: .top) {
+            if isInsert(before: index) { InsertionLine().offset(y: -2.5) }
+        }
     }
 
     private func step(_ offset: Int) -> KeyPress.Result {
         var order = SmartList.all.map(\.container).filter(queries.isVisible)
-        if let inbox = store.state.inbox { order.append(.list(inbox.id)) }
-        order += store.state.lists(inGroup: nil).map { .list($0.id) }
-        for group in store.state.sortedGroups where group.isExpanded {
-            order += store.state.lists(inGroup: group.id).map { .list($0.id) }
-        }
+        order += queries.sidebarOrderedLists()
+            .filter { list in list.groupID.map { store.state.groups[$0]?.isExpanded == true } ?? true }
+            .map { .list($0.id) }
         guard !order.isEmpty else { return .ignored }
         let next = order.firstIndex(of: model.selection).map { min(max($0 + offset, 0), order.count - 1) } ?? 0
         model.open(order[next])
@@ -302,28 +319,11 @@ struct HoverWash: View {
     }
 }
 
-struct MoreButton<Content: View>: View {
-    @ViewBuilder let content: Content
-    @Environment(\.journal) private var journal
-
-    var body: some View {
-        RowMenu {
-            content
-        } label: {
-            Image(systemName: "ellipsis")
-                .foregroundStyle(journal.muted)
-                .frame(width: 22, height: 22)
-        }
-        .help(L("More"))
-    }
-}
-
 private struct Row<Icon: View, Actions: View>: View {
     let model: AppModel
     let spot: SidebarSpot
     let tint: Sticker.Color
     var inGroup = false
-    var hasMore = false
     @ViewBuilder let icon: Icon
     @ViewBuilder let actions: Actions
     @State private var hovering = false
@@ -339,20 +339,13 @@ private struct Row<Icon: View, Actions: View>: View {
                 .foregroundStyle(spot.isCurrent ? journal.ink(on: tint) : journal.ink)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            ZStack(alignment: .trailing) {
-                if spot.count > 0 {
-                    Text("\(spot.count)")
-                        .font(journal.title(15))
-                        .monospacedDigit()
-                        .foregroundStyle(spot.isCurrent ? journal.ink(on: tint).opacity(0.7) : journal.muted)
-                        .contentTransition(.numericText())
-                        .animation(.snappy, value: spot.count)
-                        .opacity(hovering && hasMore ? 0 : 1)
-                }
-                if hasMore {
-                    MoreButton { actions }
-                        .opacity(hovering ? 1 : 0)
-                }
+            if spot.count > 0 {
+                Text("\(spot.count)")
+                    .font(journal.title(15))
+                    .monospacedDigit()
+                    .foregroundStyle(spot.isCurrent ? journal.ink(on: tint).opacity(0.7) : journal.muted)
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: spot.count)
             }
         }
         .padding(.horizontal, 10)
@@ -410,8 +403,10 @@ struct GroupHeader<Actions: View>: View {
     @Bindable var model: AppModel
     let group: ListGroup
     let lists: [TaskList]
+    let index: Int?
     @ViewBuilder let actions: Actions
     @State private var hovering = false
+    @State private var height: CGFloat = 34
     @Environment(\.journal) private var journal
 
     private var store: TodoStore { model.store }
@@ -452,16 +447,13 @@ struct GroupHeader<Actions: View>: View {
             .onTapGesture(perform: toggle)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { toggle() }
-            HStack(spacing: 0) {
-                Button { model.newList(group: group.id) } label: {
-                    NewListSticker(sticker: store.nextSticker, size: 16)
-                        .frame(width: 22, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L("New list in this group"))
-                MoreButton { actions }
+            Button { model.newList(group: group.id) } label: {
+                NewListSticker(sticker: store.nextSticker, size: 16)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(L("New list in this group"))
             .padding(.trailing, 28)
             .opacity(hovering ? 1 : 0)
         }
@@ -473,11 +465,17 @@ struct GroupHeader<Actions: View>: View {
         }
         .contextMenu { actions }
         .onHover { hovering = $0 }
+        .onDrag { NSItemProvider(object: model.beginDrag(.group(group.id)) as NSString) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onDrop(of: [.plainText], delegate: SidebarDropDelegate(
-            model: model, key: "group-\(group.id)", length: 0, opens: group.isExpanded ? nil : group.id
-        ) { dragged, _ in
-            if case .list = dragged { return .intoGroup(group.id) }
-            return nil
+            model: model, key: "group-\(group.id)", length: height, opens: group.isExpanded ? nil : group.id
+        ) { dragged, zone in
+            let before = index.map { SidebarDrop.insert(group: nil, index: $0) }
+            switch dragged {
+            case .list: return zone == .above ? before : .intoGroup(group.id)
+            case .group(let id): return zone == .above && id != group.id ? before : nil
+            case .tasks: return nil
+            }
         })
         .testID("group-\(group.name)")
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
@@ -522,7 +520,7 @@ struct NewListSpot: ViewModifier {
     let group: ListGroup?
 
     var isTargeted: Bool { model.sidebarDrop == .intoGroup(group?.id) }
-    var dropText: String { group.map { L("Into “%@”", $0.name) } ?? L("Move here") }
+    var dropText: String { group.map { L("Into “%@”", $0.name) } ?? L("To the bottom") }
 
     func body(content: Content) -> some View {
         let spot = content
@@ -531,8 +529,11 @@ struct NewListSpot: ViewModifier {
             .accessibilityAddTraits(.isButton)
             .help(group == nil ? L("New list (⌘L)") : L("New list in this group"))
             .onDrop(of: [.plainText], delegate: SidebarDropDelegate(model: model, key: "new-list-\(group?.id ?? "")", length: 0) { dragged, _ in
-                if case .list = dragged { return .intoGroup(group?.id) }
-                return nil
+                switch dragged {
+                case .list: return .intoGroup(group?.id)
+                case .group: return group == nil ? .intoGroup(nil) : nil
+                case .tasks: return nil
+                }
             })
         Group {
             if let group {
@@ -604,7 +605,7 @@ struct DraftRow: View {
                 }
                 .buttonStyle(.plain)
                 .help(L("Pick a sticker"))
-                .popover(isPresented: $picking, arrowEdge: .bottom) {
+                .popover(isPresented: $picking, arrowEdge: .top) {
                     VStack(alignment: .leading, spacing: 8) {
                         ShapeRow(shape: shown.shape, color: shown.color) { sticker = Sticker($0, shown.color) }
                         ColourRow(color: Binding(get: { shown.color }, set: { sticker = Sticker(shown.shape, $0) }))

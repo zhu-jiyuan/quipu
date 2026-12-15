@@ -22,7 +22,7 @@ not exactly how it works, the behaviour here is a judgement call, marked below.
 | Evidence | Behaviour here |
 | --- | --- |
 | `WLTask.committedDayDate`, `postponedDayDate` | My Day is a per-task date, so it empties overnight. Removing a task records the day, which stops it being suggested or auto-added again that day |
-| `WLMyDay`, "Auto populate tasks in My Day" | Optional auto-add of tasks due today |
+| `WLMyDay`, "Auto populate tasks in My Day" | Tasks due today are in My Day without being added; an option in the original, always on here |
 | `WLSmartList.addedTasksAreImportant`, `dueDateForAddedTasks`, `listForNewTasksWithCore:` | Adding in Important stars, adding in Planned dues today, and smart lists file into the inbox |
 | `WLOverdueBucket`, `WLTodayBucket`, `WLUpcomingBucket`, `WLCatchUpBucket`, `WLRecentlyAddedBucket`, `WLPastTasksBucket` | The suggestion groups |
 | `WLExcludeCommittedTodayTasksFilter`, `WLExcludePostponedTodayTasksFilter`, `WLNoDuplicatedIDsFilter` | Suggestion exclusions |
@@ -58,10 +58,18 @@ Judgement calls, where the metadata names a feature but not its exact rule:
 - Ticking a task from its row waits 0.6 s before it moves to Completed; a second click in that time
   takes the tick back. Deleting shows a toast with Undo for 5 s, which goes as soon as anything else
   changes, since its Undo would then undo the wrong thing.
-- A new list or group is named in a row where it will appear. Return makes it, and a list then opens
-  ready for its first task; Escape drops it; a click elsewhere makes it with what was typed. A list
-  dragged near a row's top or bottom edge lands where the line shows; onto a group's row it goes in at
-  the end, and a folded group opens after 0.6 s under it.
+- A task is in My Day when it was added to it today, or when it is due today (with no due date, when
+  its reminder is today) and was not removed from My Day today. So the suggestions have no group for
+  today.
+- The lists outside groups and the groups share one order, the person's. A new list is named in the
+  bar at the foot of the sidebar and goes at the very bottom; a new group is named at the foot too and
+  goes there; a list made in a group is named in a row where it will appear. Return makes it, and a
+  list then opens ready for its first task; Escape drops it; a click elsewhere makes it with what was
+  typed. A list or a group dragged near a row's top or bottom edge lands where the line shows (a group
+  only among the rows outside groups; the top edge of a group's row means before the group); onto the
+  rest of a group's row a list goes in at the end, and a folded group opens after 0.6 s under it.
+  Existing orders were not converted when this came in: groups numbered before it can show above the
+  lists once, until dragged.
 - All keeps its lists' groups in sidebar order. A sort chosen in All orders the tasks inside each group;
   with none chosen, each group keeps its own list's order.
 
@@ -85,12 +93,15 @@ Deliberate departures:
   half read. Its changes show in the open app within a second. One made while the app was changing
   the same data is made on top of the app's change, so neither is lost, and it empties undo in the
   app, as a change from another Mac does. Signed in, the app sends its changes on.
-- Making lists and groups: the next list's sticker, with a plus on it, after the lists makes a
-  list, and its shape and colour can be picked while naming it; new lists take shapes and colours in
-  turn. A list dropped onto the middle of another makes a group of the two (onto a list in a group, it
-  joins that group). The inbox sits with the smart lists, apart from the lists made: it never goes into
-  a group and takes no list, only tasks. New groups go first among the groups. An empty group stays and
-  shows only its next sticker.
+- Making lists and groups: the next list's sticker, with a plus on it, in a bar at the foot of the
+  sidebar on the line of the add field makes a list, and its shape and colour can be picked while
+  naming it; new lists take shapes and colours in turn. Dropped on that bar, a list or a group goes
+  to the very bottom, a list leaving its group. Sidebar rows show no ⋯: their menu is the right
+  click. A list dropped onto the middle of another makes a group of the two in that list's place (onto
+  a list in a group, it joins that group); Move list to › New group… makes one where the list was,
+  after its group if it was in one; ungrouping leaves the lists where the group was. The inbox sits
+  with the smart lists, apart from the lists made: it never goes into a group and takes no list, only
+  tasks. An empty group stays and shows only its next sticker.
 - Memories (回忆), which the original does not have, is where finished things are kept: receipts kept
   from a recap, and lists put away. A list put away keeps its group and place but leaves the sidebar,
   My Day, the smart lists, the suggestions, the badge and the reminders; search still finds it (in its

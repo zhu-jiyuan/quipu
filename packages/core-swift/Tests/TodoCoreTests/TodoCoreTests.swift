@@ -490,11 +490,10 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(yesterday?.tasks.map(\.id) == [id])
     }
 
-    @Test func removingFromMyDayStopsAutoPopulateForToday() throws {
-        var settings = AppSettings()
-        settings.autoPopulateMyDay = true
-        let store = try makeStore(settings: settings)
+    @Test func aTaskDueTodayIsInMyDayUntilRemovedFromIt() throws {
+        let store = try makeStore()
         let id = store.addTask(title: "a", to: .planned)!
+        store.addTask(title: "b", to: .all, dueDay: today.adding(days: 1, calendar: utc))
         #expect(store.queries.count(.myDay) == 1)
         store.toggleMyDay([id])
         #expect(store.queries.count(.myDay) == 0)
@@ -595,31 +594,62 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(store.state.inbox?.isArchived == false)
     }
 
-    @Test func aListWhoseGroupWentComesBackAtTheTop() throws {
+    @Test func aListWhoseGroupWentComesBackWhereTheGroupWas() throws {
         let store = try makeStore()
+        let before = store.createList(title: "Before")
         let group = store.createGroup(name: "G")
         let list = store.createList(title: "L", group: group)
+        let after = store.createList(title: "After")
         store.archiveList(list)
         store.ungroup(group)
         #expect(store.state.lists[list]?.groupID == nil)
         store.restoreList(list)
-        #expect(store.state.lists(inGroup: nil).map(\.id) == [list])
+        #expect(store.state.sidebarItems == [.list(before), .list(list), .list(after)])
     }
 
-    @Test func stackedListsMakeAGroupFirstAmongTheGroups() throws {
+    @Test func stackedListsMakeAGroupWhereTheTargetWas() throws {
         let store = try makeStore()
-        let old = store.createGroup(name: "Old")
         let target = store.createList(title: "Work")
+        let old = store.createGroup(name: "Old")
         let dragged = store.createList(title: "Home")
         let group = store.groupLists([target, dragged, store.state.inbox!.id], name: "New group")!
-        #expect(store.state.sortedGroups.map(\.id) == [group, old])
+        #expect(store.state.sidebarItems == [.group(group), .group(old)])
         #expect(store.state.lists(inGroup: group).map(\.id) == [target, dragged])
         #expect(store.state.inbox?.groupID == nil)
         store.undo()
-        #expect(store.state.groups[group] == nil && store.state.lists(inGroup: nil).map(\.id) == [target, dragged])
+        #expect(store.state.groups[group] == nil && store.state.sidebarItems == [.list(target), .group(old), .list(dragged)])
         #expect(store.groupLists([store.state.inbox!.id], name: "x") == nil)
+    }
+
+    @Test func listsAndGroupsShareOneOrderAndNewOnesGoLast() throws {
+        let store = try makeStore()
+        let a = store.createList(title: "A")
+        let group = store.createGroup(name: "G")
+        let inside = store.createList(title: "In", group: group)
+        let b = store.createList(title: "B")
+        #expect(store.state.sidebarItems == [.list(a), .group(group), .list(b)])
+        store.moveGroup(group, at: 0)
+        #expect(store.state.sidebarItems == [.group(group), .list(a), .list(b)])
+        store.moveList(b, toGroup: nil, at: 1)
+        #expect(store.state.sidebarItems == [.group(group), .list(b), .list(a)])
+        store.moveGroup(group)
+        #expect(store.state.sidebarItems == [.list(b), .list(a), .group(group)])
+        #expect(store.queries.sidebarOrderedLists().map(\.id) == [store.state.inbox!.id, b, a, inside])
         let later = store.createGroup(name: "Later")
-        #expect(store.state.sortedGroups.first?.id == later)
+        #expect(store.state.sidebarItems.last == .group(later))
+    }
+
+    @Test func groupsAreMadeAndTakenApartInPlace() throws {
+        let store = try makeStore()
+        let first = store.createList(title: "First")
+        let group = store.createGroup(name: "G")
+        let a = store.createList(title: "A", group: group)
+        let b = store.createList(title: "B", group: group)
+        let last = store.createList(title: "Last")
+        let alone = store.groupLists([a], name: "Alone")!
+        #expect(store.state.sidebarItems == [.list(first), .group(group), .group(alone), .list(last)])
+        store.ungroup(group)
+        #expect(store.state.sidebarItems == [.list(first), .list(b), .group(alone), .list(last)])
     }
 
     @Test func uniqueTitlesAndUngroupKeepsLists() throws {
@@ -849,10 +879,10 @@ private func parse(_ text: String) -> TaskDraft {
         store.setDueDay(today.adding(days: 2, calendar: utc), tasks: [ids[2]])
         store.toggleMyDay([ids[3]])
         let sections = store.queries.suggestions()
-        #expect(sections.map(\.kind) == [.today, .earlier, .upcoming])
+        #expect(sections.map(\.kind) == [.earlier, .upcoming])
         let shown = sections.flatMap { $0.tasks.map(\.id) }
         #expect(Set(shown).count == shown.count)
-        #expect(!shown.contains(ids[3]))
+        #expect(!shown.contains(ids[0]) && !shown.contains(ids[3]))
     }
 
     @Test func badgeModes() throws {

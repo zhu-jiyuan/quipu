@@ -57,9 +57,7 @@ public struct Queries {
     }
 
     public func isInMyDay(_ task: TodoTask) -> Bool {
-        if task.committedDay == today { return true }
-        guard settings.autoPopulateMyDay, task.postponedDay != today else { return false }
-        return plannedDay(task) == today
+        task.committedDay == today || (task.postponedDay != today && plannedDay(task) == today)
     }
 
     public func isActive(_ task: TodoTask) -> Bool {
@@ -190,8 +188,12 @@ public struct Queries {
 
     public func sidebarOrderedLists() -> [TaskList] {
         var result = state.inbox.map { [$0] } ?? []
-        result += state.lists(inGroup: nil)
-        for group in state.sortedGroups { result += state.lists(inGroup: group.id) }
+        for item in state.sidebarItems {
+            switch item {
+            case .list(let id): result += state.lists[id].map { [$0] } ?? []
+            case .group(let id): result += state.lists(inGroup: id)
+            }
+        }
         return result
     }
 
@@ -251,7 +253,6 @@ public struct Queries {
         }
 
         let sections: [TaskSection?] = [
-            take(.today, { plannedDay($0) == today }, by: byPlannedDay),
             take(.yesterday, { ($0.committedDay ?? today) < today }, by: newestFirst),
             take(.earlier, { (plannedDay($0) ?? today) < today }, by: byPlannedDay),
             take(.upcoming, {
