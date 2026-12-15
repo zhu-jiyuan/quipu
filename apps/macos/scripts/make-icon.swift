@@ -1,6 +1,7 @@
 import AppKit
 
 let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let sticker = CommandLine.arguments.dropFirst(2).first
 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
 
 let cord: [CGPoint] = [
@@ -57,6 +58,7 @@ func render(pixels: Int) -> Data {
     context.fillPath()
     context.restoreGState()
 
+    context.saveGState()
     context.addPath(body)
     context.clip()
     context.setFillColor(color(0xE6C4AE))
@@ -69,7 +71,40 @@ func render(pixels: Int) -> Data {
         context.setLineWidth(width)
         context.strokePath()
     }
+    context.restoreGState()
+    if let sticker { stick(sticker, on: context, scale: scale) }
     return rep.representation(using: .png, properties: [:])!
+}
+
+func stick(_ word: String, on context: CGContext, scale: CGFloat) {
+    let bold = NSFont.systemFont(ofSize: 150, weight: .heavy)
+    let font = NSFont(descriptor: bold.fontDescriptor.withDesign(.rounded) ?? bold.fontDescriptor, size: 150) ?? bold
+    let line = CTLineCreateWithAttributedString(NSAttributedString(string: word, attributes: [
+        .font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): color(0x1D1B18),
+    ]))
+    let text = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+    let label = CGPath(
+        roundedRect: CGRect(x: -text.width / 2 - 64, y: -104, width: text.width + 128, height: 208),
+        cornerWidth: 72, cornerHeight: 72, transform: nil
+    )
+    context.saveGState()
+    context.translateBy(x: 704, y: 792)
+    context.rotate(by: -0.14)
+    context.saveGState()
+    context.setShadow(offset: CGSize(width: 0, height: -6 * scale), blur: 16 * scale, color: CGColor(gray: 0, alpha: 0.3))
+    context.addPath(label)
+    context.setLineWidth(40)
+    context.setLineJoin(.round)
+    context.setStrokeColor(color(0xFDFCF8))
+    context.strokePath()
+    context.restoreGState()
+    context.addPath(label)
+    context.setFillColor(color(0xF6E3A1))
+    context.fillPath()
+    context.scaleBy(x: 1, y: -1)
+    context.textPosition = CGPoint(x: -text.midX, y: -text.midY)
+    CTLineDraw(line, context)
+    context.restoreGState()
 }
 
 for points in [16, 32, 128, 256, 512] {

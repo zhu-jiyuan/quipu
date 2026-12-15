@@ -85,7 +85,7 @@ struct QuipuApp: App {
 
     private static func dataDirectory() -> URL {
         if let path = CommandLine.argument(after: "--data-dir") { return URL(fileURLWithPath: path, isDirectory: true) }
-        return TodoStore.standardDirectory
+        return TodoStore.standardDirectory(for: .main)
     }
 
     var body: some Scene {

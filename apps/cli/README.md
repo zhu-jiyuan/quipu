@@ -44,6 +44,8 @@ installed skill.
 | `swift run --package-path apps/cli quipu --data-dir apps/macos/build/demo-data tasks` | Tries it on the demo data |
 | `mise run cli:clean` | Removes the build cache |
 
+Without `--data-dir`, a `quipu` built here, by `swift run` or inside Quipu Dev, reads Quipu Dev's data.
+
 ```
 Sources/QuipuCommands
   Quipu        One run: the options, the command, what it prints and its exit status; the usage text

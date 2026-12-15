@@ -27,7 +27,7 @@ may fail for that reason.
 | `mise run test` | Every unit test suite: `core:test` and `cli:test` |
 | `mise run core:test` / `mise run cli:test` | The core's tests (`packages/core-swift`) / the command line's (`apps/cli`) |
 | `cd packages/core-swift && swift test --filter StoreTests` | One suite; `--filter 'StoreTests/<name>'` for one test |
-| `mise run macos:build` | Release build to `apps/macos/build/Quipu.app` (`scripts/build-app.sh`); with `QUIPU_VERSION` and `QUIPU_REPOSITORY` (`owner/name`) set, a build that updates itself from that repository's releases; with `QUIPU_SYNC_SERVER` (a URL), one that can sign in to that sync server |
+| `mise run macos:build` | Release-configuration build to `apps/macos/build/Quipu Dev.app` (`scripts/build-app.sh`); with `QUIPU_VERSION` set, `Quipu.app`, the release; with `QUIPU_REPOSITORY` (`owner/name`) as well, one that updates itself from that repository's releases; with `QUIPU_SYNC_SERVER` (a URL), one that can sign in to that sync server |
 | `mise run macos:run` / `macos:demo` | Build and open; `demo` uses seeded data in `build/demo-data` |
 | `mise run macos:dev` | Debug build in the foreground on `build/demo-data`; `OPENAI_API_KEY` and `QUIPU_SYNC_SERVER` come from the ignored `mise.local.toml` |
 | `mise run macos:self-test [SCENARIO...] [app args]` | End-to-end test in a debug build, all scenarios or the named ones (`recap list-drag`); screenshots in `build/self-test`, exit code = failure count. Its windows are not seen and it takes no focus |
@@ -37,8 +37,9 @@ may fail for that reason.
 
 Tests use Swift Testing (`@Suite`, `@Test`), not XCTest. There is no linter configured.
 
-App flags: `--data-dir PATH` (keep away from real data in `~/Library/Application Support/Quipu`),
-`--seed-demo` (seed only if empty), `--self-test OUTDIR [--only a,b]` (debug builds only).
+App flags: `--data-dir PATH` (without it, the folder named after the app in
+`~/Library/Application Support`: `Quipu` for the release, `Quipu Dev` for any other build), `--seed-demo`
+(seed only if empty), `--self-test OUTDIR [--only a,b]` (debug builds only).
 
 ## Architecture
 
@@ -117,6 +118,15 @@ In `DraftCard.swift`, `Drafting` keeps each AI answer as a version (undo, the so
 warning) and `DraftItem.marked` tints what a change touched. `store.addTasks` adds any number of drafts
 as one undo step.
 
+**Release and Dev.** Only a build with `QUIPU_VERSION`, which the release workflow sets, is Quipu.
+`build-app.sh` makes any other build Quipu Dev, with the id `me.quipu.app.dev` and a dev sticker on its
+icon (`make-icon.swift dev`), so macOS keeps the two apart. A program keeps its data in the folder named
+after its app (`TodoStore.standardDirectory(for:)`; the command finds its app with
+`Quipu.app(containing:)`), and one outside an app, such as a debug build or `swift run quipu`, is Quipu
+Dev too. So nothing built here opens the data of the Quipu in use, except a build made with a version to
+try updates: open that one with `--data-dir`. A Dev build signs in to a sync server run for it, never to
+the one people use.
+
 **Updates.** Only a build whose Info.plist names a repository (`QuipuRepository`, written by
 `build-app.sh` from `QUIPU_REPOSITORY`) has an `Updater` (Updater.swift, `model.updater`); without one
 there is no menu item, setting or check. `Release` (core, tested) reads GitHub's latest-release answer,
@@ -160,7 +170,7 @@ itself. Every change is a store method, so a command means what the matching act
 `Quipu` (Quipu.swift) runs one invocation, `Session` the commands, `Arguments` the options (each command
 says which it takes), `Printer` the text and `--json` output; `Skill` is the SKILL.md that `quipu skill
 install` writes to `~/.claude/skills/quipu`. A new command or option goes in `Quipu.usage` and
-`Skill.text` too. `build-app.sh` puts the binary in `Quipu.app/Contents/Helpers/quipu`; the installer
+`Skill.text` too. `build-app.sh` puts the binary in the app's `Contents/Helpers/quipu`; the installer
 links it in `~/.local/bin` and refreshes an installed skill.
 
 **Look.** Theme files (Ghostty syntax) are parsed in `ThemeFile.swift` (core, tested). In the app,

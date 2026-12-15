@@ -45,8 +45,9 @@ public final class TodoStore {
         }
     }
 
-    public static var standardDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Quipu", isDirectory: true)
+    public static func standardDirectory(for app: Bundle?) -> URL {
+        let name = app?.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Quipu Dev"
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(name, isDirectory: true)
     }
 
     public convenience init(directory: URL) throws {

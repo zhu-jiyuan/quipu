@@ -1022,6 +1022,16 @@ private func parse(_ text: String) -> TaskDraft {
         directory.appendingPathComponent("todo.sqlite").path
     }
 
+    @Test func eachAppKeepsItsDataInAFolderOfItsName() throws {
+        let release = directory.appendingPathComponent("Quipu.app")
+        try FileManager.default.createDirectory(at: release.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleName": "Quipu"], format: .xml, options: 0)
+            .write(to: release.appendingPathComponent("Contents/Info.plist"))
+        #expect(TodoStore.standardDirectory(for: Bundle(url: release)).lastPathComponent == "Quipu")
+        #expect(TodoStore.standardDirectory(for: Bundle(url: directory)).lastPathComponent == "Quipu Dev")
+        #expect(TodoStore.standardDirectory(for: nil).lastPathComponent == "Quipu Dev")
+    }
+
     @Test func everyFieldSurvivesAReopen() throws {
         let path = tempDatabasePath()
         var expected: TodoState

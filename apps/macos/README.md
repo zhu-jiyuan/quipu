@@ -8,11 +8,13 @@ Requires macOS 14+ and Xcode. Run the tasks below from anywhere in the repositor
 | `mise run macos:run` | Builds and opens the app |
 | `mise run macos:demo` | Builds and opens it with sample data in `build/demo-data` |
 | `mise run macos:dev` | Runs a debug build in the terminal with the same sample data |
-| `mise run macos:build` | Builds `build/Quipu.app` |
+| `mise run macos:build` | Builds `build/Quipu Dev.app` |
 | `mise run macos:self-test [SCENARIO...]` | Runs the end-to-end test, or only the named scenarios; screenshots go to `build/self-test` |
 | `mise run macos:clean` | Removes the build cache and test output, keeping the built app |
 
-Data lives in `~/Library/Application Support/Quipu`.
+Data lives in `~/Library/Application Support/Quipu`. A build made here is Quipu Dev, another app to macOS
+with a dev sticker on its icon, and keeps its data in `~/Library/Application Support/Quipu Dev`; so does a
+debug build.
 
 ## Adding tasks
 
@@ -211,7 +213,8 @@ under App Management in Privacy & Security, or use the release page.
 
 Local builds have no updates: no menu item, no setting, no check. To try them,
 `QUIPU_VERSION=0.0.1 QUIPU_REPOSITORY=owner/name mise run macos:build` makes a build that updates from
-that repository.
+that repository. With a version it is Quipu, not Quipu Dev, and opens the data of the Quipu in use unless
+it is given another: `open -n build/Quipu.app --args --data-dir "$PWD/build/demo-data"`.
 
 ## Layout
 

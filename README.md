@@ -43,6 +43,9 @@ mise trust
 mise run macos:run
 ```
 
+A build made here is Quipu Dev: a dev sticker on its icon, and data of its own, apart from the Quipu you
+use.
+
 | Task | What it does |
 | --- | --- |
 | `mise tasks` | Lists every task |

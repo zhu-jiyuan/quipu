@@ -35,7 +35,7 @@ dir = "apps/cli"
 run = "rm -rf .build"
 
 [tasks."macos:build"]
-description = "Build apps/macos/build/Quipu.app"
+description = "Build apps/macos/build/Quipu Dev.app, or with QUIPU_VERSION set the release, Quipu.app"
 dir = "apps/macos"
 run = "scripts/build-app.sh"
 
@@ -43,13 +43,13 @@ run = "scripts/build-app.sh"
 description = "Build and open the macOS app"
 depends = ["macos:build"]
 dir = "apps/macos"
-run = 'open "build/Quipu.app"'
+run = 'open "build/Quipu Dev.app"'
 
 [tasks."macos:demo"]
 description = "Build and open the macOS app with sample data in build/demo-data"
 depends = ["macos:build"]
 dir = "apps/macos"
-run = 'open -n "build/Quipu.app" --args --data-dir "$PWD/build/demo-data" --seed-demo'
+run = 'open -n "build/Quipu Dev.app" --args --data-dir "$PWD/build/demo-data" --seed-demo'
 
 [tasks."macos:dev"]
 description = "Run a debug build with sample data in build/demo-data; OPENAI_API_KEY and QUIPU_SYNC_SERVER from mise.local.toml"

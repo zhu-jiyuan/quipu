@@ -20,6 +20,12 @@ public struct Quipu {
         self.open = open
     }
 
+    // The command sits in Quipu.app/Contents/Helpers and is mostly run through a link in ~/.local/bin, and
+    // Bundle.main is not the app for a program outside Contents/MacOS.
+    public static func app(containing program: URL) -> Bundle? {
+        Bundle(url: program.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent())
+    }
+
     public static func openStore(in directory: URL) throws -> TodoStore {
         let store = try TodoStore(directory: directory)
         if let account = Account(file: Account.file(in: directory)) { store.link(inbox: account.space) }

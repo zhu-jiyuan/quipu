@@ -316,6 +316,22 @@ private func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
         #expect(installed == printed)
     }
 
+    @Test func theCommandFindsTheAppItCameInThroughItsLink() throws {
+        let app = folder.appendingPathComponent("Quipu.app")
+        let helpers = app.appendingPathComponent("Contents/Helpers")
+        try FileManager.default.createDirectory(at: helpers, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleName": "Quipu"], format: .xml, options: 0)
+            .write(to: app.appendingPathComponent("Contents/Info.plist"))
+        let program = helpers.appendingPathComponent("quipu")
+        try Data().write(to: program)
+        let link = folder.appendingPathComponent("bin/quipu")
+        try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: program)
+
+        #expect(TodoStore.standardDirectory(for: Quipu.app(containing: link)).lastPathComponent == "Quipu")
+        #expect(TodoStore.standardDirectory(for: Quipu.app(containing: folder.appendingPathComponent("debug/quipu"))).lastPathComponent == "Quipu Dev")
+    }
+
     @Test func aSignedInDataFolderRecordsWhatItOwesTheServer() throws {
         let signedIn = folder.appendingPathComponent("signed-in")
         try FileManager.default.createDirectory(at: signedIn, withIntermediateDirectories: true)
