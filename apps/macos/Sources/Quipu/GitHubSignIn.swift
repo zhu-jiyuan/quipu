@@ -16,7 +16,7 @@ struct GitHubSignIn {
         let verifier = Self.random(32)
         let state = Self.random(16)
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
-        let callback = try LoopbackCallback(page: L("Return to Quipu to finish signing in."))
+        let callback = try LoopbackCallback(page: Self.page)
         let query = try await callback.query { [server, browse] port in
             var page = URLComponents(url: server.appendingPathComponent("auth/github"), resolvingAgainstBaseURL: false)!
             page.queryItems = [
@@ -57,7 +57,7 @@ private final class LoopbackCallback {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         listener = try NWListener(using: parameters)
-        self.page = "<!doctype html><meta charset=\"utf-8\"><title>Quipu</title><p style=\"font: 16px system-ui; margin: 3em\">\(page)</p>"
+        self.page = page
     }
 
     func query(started: @escaping (UInt16) -> Void) async throws -> [String: String] {

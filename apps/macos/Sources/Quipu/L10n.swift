@@ -112,6 +112,7 @@ private let chinese: [String: String] = [
     "Sign Out": "退出登录",
     "Signed in, your lists, tasks, steps and kept receipts are stored on %@ and kept the same on every Mac you sign in on. Attachments and settings stay on this Mac. Signing in is by invitation.": "登录后，清单、任务、步骤和留下的小票会保存在 %@，并在你登录的每台 Mac 上保持一致。附件和设置只留在这台 Mac 上。登录需要先被邀请。",
     "Return to Quipu to finish signing in.": "回到 Quipu 完成登录。",
+    "You can close this tab.": "可以关掉这个标签页了。",
     "Signing in was not completed in the browser.": "没有在浏览器里完成登录。",
     "This GitHub account has not been invited.": "这个 GitHub 账户还没有被邀请。",
     "Signing in failed: the server answered with HTTP %d.": "登录失败：服务器返回了 HTTP %d。",
