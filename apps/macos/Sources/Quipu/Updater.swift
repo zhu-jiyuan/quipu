@@ -74,7 +74,12 @@ final class Updater {
         guard let download = release.download, canInstall(release) else { return }
         start(.downloading(release, 0)) { [self] in
             try await replaceBundle(with: release, from: download)
-            await relaunch(bundle)
+            await MainActor.run {
+                // SwiftUI puts back a sheet that is ended while its notice still asks for it, and does so
+                // while AppKit is quitting, which then refuses to quit.
+                notice = nil
+                relaunch(bundle)
+            }
             return nil
         } failed: { .failed($0, release) }
     }

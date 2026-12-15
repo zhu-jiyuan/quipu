@@ -148,6 +148,7 @@ final class FakeGitHub {
     var zip: URL?
     var asked: [URLRequest] = []
     var relaunched: URL?
+    var sheetWantedAtRelaunch = false
 
     static func installedApp(in folder: URL) -> URL {
         folder.appendingPathComponent("update-test/Installed/Quipu.app")
@@ -206,7 +207,13 @@ extension Updater {
                 try FileManager.default.copyItem(at: github.zip!, to: file)
             }
         )
-        return Updater(installedAt: installed, store: store, transport: transport) { github.relaunched = $0 }
+        weak var made: Updater?
+        let updater = Updater(installedAt: installed, store: store, transport: transport) { bundle in
+            github.relaunched = bundle
+            github.sheetWantedAtRelaunch = made?.notice != nil
+        }
+        made = updater
+        return updater
     }
 }
 

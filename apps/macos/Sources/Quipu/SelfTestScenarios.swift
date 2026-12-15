@@ -979,6 +979,8 @@ extension SelfTest {
         check("the checked download takes the app's place and the app relaunches",
               installedVersion() == "1.1.0" && github.relaunched?.path == installed.path && updater.notice == nil && ui.window.attachedSheet == nil)
         check("what is in its place keeps a valid signature", FakeGitHub.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", installed.path]) == 0)
+        check("the sheet is let go before quitting, as SwiftUI would put it back and AppKit then refuse to quit",
+              !github.sheetWantedAtRelaunch)
 
         let folder = installed.deletingLastPathComponent().path
         try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder)
