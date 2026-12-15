@@ -33,7 +33,7 @@ outside mise may fail for that reason.
 | `mise run macos:self-test [SCENARIO...] [app args]` | End-to-end test in a debug build, all scenarios or the named ones (`recap list-drag`); screenshots in `build/self-test`, exit code = failure count. Its windows are not seen and it takes no focus |
 | `swift run --package-path apps/cli quipu --data-dir apps/macos/build/demo-data tasks` | Try the command line on the demo data |
 | `mise run clean` | Remove build caches and test output |
-| Push a tag such as `v1.2.0` | `.github/workflows/release.yml` tests the core, builds with the tag's version and the repository, and publishes a GitHub Release with `Quipu-1.2.0.dmg` (to install from) and `Quipu-1.2.0.zip` (what the updater takes). Its notes are the `## 1.2.0` section of `CHANGELOG.md` (`apps/macos/scripts/release-notes.sh`), written for the people using Quipu; without one the run stops before building |
+| Push a tag such as `v1.2.0`, made with `git tag -a v1.2.0 --cleanup=whitespace -F notes.md` | `.github/workflows/release.yml` tests the core, builds with the tag's version and the repository, and publishes a GitHub Release with `Quipu-1.2.0.dmg` (to install from) and `Quipu-1.2.0.zip` (what the updater takes). Its notes, which Quipu's update card shows too, are the tag's message, written for the people using Quipu; a tag without one gets the subjects of the commits since the tag before. No file in the repository keeps them |
 
 Tests use Swift Testing (`@Suite`, `@Test`), not XCTest. There is no linter configured.
 

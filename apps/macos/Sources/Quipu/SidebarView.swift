@@ -2,11 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import TodoCore
 
-enum SidebarDraft: Hashable {
-    case list(group: ID?)
-    case group
-}
-
 struct SidebarSpot {
     var key: String
     var testID: String
@@ -47,28 +42,18 @@ struct SidebarView: View {
                 .focusEffectDisabled()
                 .onKeyPress(.upArrow) { step(-1) }
                 .onKeyPress(.downArrow) { step(1) }
-                .onChange(of: model.drafting) { _, draft in
-                    guard draft != nil else { return }
-                    DispatchQueue.main.async { withAnimation { proxy.scrollTo(DraftRow.id) } }
+                .onChange(of: model.editing) { _, item in
+                    guard let item else { return }
+                    DispatchQueue.main.async { withAnimation { proxy.scrollTo(item) } }
                 }
             }
-            newListBar
+            NewListRow(model: model, group: nil)
+                .frame(height: AddTaskBar.height)
+                .padding(.horizontal, 14)
+                .padding(.bottom, AddTaskBar.bottomPadding)
         }
         .padding(.top, Self.trafficLightsHeight)
         .onChange(of: model.focusSearch) { searchFocused = true }
-    }
-
-    private var newListBar: some View {
-        Group {
-            if model.drafting == .list(group: nil) {
-                DraftRow(model: model, draft: .list(group: nil))
-            } else {
-                NewListRow(model: model, group: nil)
-            }
-        }
-        .frame(height: AddTaskBar.height)
-        .padding(.horizontal, 14)
-        .padding(.bottom, AddTaskBar.bottomPadding)
     }
 
     @ViewBuilder private var rows: some View {
@@ -85,16 +70,13 @@ struct SidebarView: View {
                     smartMenu(smart.container)
                 }
             }
-            if let inbox = store.state.inbox { listRow(inbox, among: []) }
+            if let inbox = store.state.inbox, queries.isVisible(.list(inbox.id)) { listRow(inbox, among: []) }
             Spacer().frame(height: 12)
             ForEach(order, id: \.self) { item in
                 switch item {
                 case .list(let id): if let list = store.state.lists[id] { listRow(list, among: order) }
                 case .group(let id): if let group = store.state.groups[id] { groupBlock(group, among: order) }
                 }
-            }
-            if model.drafting == .group {
-                DraftRow(model: model, draft: .group)
             }
         }
     }
@@ -186,9 +168,7 @@ struct SidebarView: View {
             if group.isExpanded {
                 let inside = lists.map { SidebarItem.list($0.id) }
                 ForEach(lists) { listRow($0, in: group, among: inside) }
-                if model.drafting == .list(group: group.id) {
-                    DraftRow(model: model, draft: .list(group: group.id))
-                } else if lists.isEmpty {
+                if lists.isEmpty {
                     NewListRow(model: model, group: group)
                 }
             }
@@ -207,6 +187,7 @@ struct SidebarView: View {
         order += queries.sidebarOrderedLists()
             .filter { list in list.groupID.map { store.state.groups[$0]?.isExpanded == true } ?? true }
             .map { .list($0.id) }
+            .filter(queries.isVisible)
         guard !order.isEmpty else { return .ignored }
         let next = order.firstIndex(of: model.selection).map { min(max($0 + offset, 0), order.count - 1) } ?? 0
         model.open(order[next])
@@ -219,7 +200,7 @@ struct SidebarView: View {
                 model.open(.myDay)
                 model.showSuggestions.toggle()
             }
-        } else if let key = container.smartKey {
+        } else if let key = queries.builtInKey(container) {
             Button(L("Hide from sidebar")) {
                 if model.selection == container { model.open(.myDay) }
                 store.settings.hiddenSmartLists.insert(key)
@@ -228,8 +209,10 @@ struct SidebarView: View {
     }
 
     @ViewBuilder func listMenu(_ list: TaskList) -> some View {
-        Button(L("Edit…")) { model.edit(.list(list.id)) }
-        if !list.isInbox {
+        if list.isInbox {
+            smartMenu(.list(list.id))
+        } else {
+            Button(L("Edit…")) { model.edit(.list(list.id)) }
             Menu(L("Move list to...")) {
                 ForEach(store.state.sortedGroups.filter { $0.id != list.groupID }) { group in
                     Button(group.name) { store.moveList(list.id, toGroup: group.id) }
@@ -240,13 +223,11 @@ struct SidebarView: View {
                     Button(L("Remove from group")) { store.moveList(list.id, toGroup: nil) }
                 }
             }
-        }
-        Button(L("Duplicate list")) {
-            if let copy = store.duplicateList(list.id, copySuffix: L("copy")) {
-                model.selection = .list(copy)
+            Button(L("Duplicate list")) {
+                if let copy = store.duplicateList(list.id, copySuffix: L("copy")) {
+                    model.selection = .list(copy)
+                }
             }
-        }
-        if !list.isInbox {
             Button(L("Put away in Memories")) { model.archiveList(list.id) }
             Divider()
             Button(L("Delete list"), role: .destructive) { model.deleteList(list.id) }
@@ -263,12 +244,12 @@ struct SidebarView: View {
     @ViewBuilder private var blankMenu: some View {
         Button(L("New list")) { model.newList() }
         Button(L("New group")) { model.newGroup() }
-        let hidden = SmartList.all.filter { store.settings.hiddenSmartLists.contains($0.container.smartKey ?? "") }
+        let hidden = SmartList.builtIn.filter { store.settings.hiddenSmartLists.contains($0.key) }
         if !hidden.isEmpty {
             Divider()
-            Menu(L("Show hidden smart lists")) {
-                ForEach(hidden, id: \.container) { smart in
-                    Button(smart.title) { store.settings.hiddenSmartLists.remove(smart.container.smartKey ?? "") }
+            Menu(L("Show hidden lists")) {
+                ForEach(hidden, id: \.key) { list in
+                    Button(list.title) { store.settings.hiddenSmartLists.remove(list.key) }
                 }
             }
         }
@@ -388,13 +369,15 @@ struct ListSpot: ViewModifier {
     let list: TaskList
 
     func body(content: Content) -> some View {
-        let editable = content.popover(isPresented: model.isEditing(.list(list.id)), arrowEdge: .trailing) {
-            ListLookEditor(model: model, listID: list.id)
-        }
         if list.isInbox {
-            editable
+            content
         } else {
-            editable.onDrag { NSItemProvider(object: model.beginDrag(.list(list.id)) as NSString) }
+            content
+                .popover(isPresented: model.isEditing(.list(list.id)), arrowEdge: .trailing) {
+                    ListLookEditor(model: model, listID: list.id)
+                }
+                .onDrag { NSItemProvider(object: model.beginDrag(.list(list.id)) as NSString) }
+                .id(SidebarItem.list(list.id))
         }
     }
 }
@@ -423,6 +406,7 @@ struct GroupHeader<Actions: View>: View {
                     }
                 }
                 .tipped(hovering)
+                .frame(width: StickerPile.width, alignment: .leading)
                 Text(group.name)
                     .font(journal.title(15))
                     .lineLimit(1)
@@ -478,6 +462,7 @@ struct GroupHeader<Actions: View>: View {
             }
         })
         .testID("group-\(group.name)")
+        .id(SidebarItem.group(group.id))
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
         .animation(.easeOut(duration: 0.2), value: group.isExpanded)
     }
@@ -564,6 +549,7 @@ private struct PaperStack: View {
 }
 
 private struct StickerPile: View {
+    static let width: CGFloat = 22 + 2 * 7
     let stickers: [Sticker]
     @Environment(\.journal) private var journal
 
@@ -574,79 +560,7 @@ private struct StickerPile: View {
                     .offset(x: CGFloat(index) * 7)
             }
         }
-        .frame(width: 22 + CGFloat(max(stickers.count - 1, 0)) * 7, height: 24, alignment: .leading)
+        .frame(width: Self.width, height: 24, alignment: .leading)
     }
 }
 
-struct DraftRow: View {
-    static let id = "sidebar-draft"
-    @Bindable var model: AppModel
-    let draft: SidebarDraft
-    @State private var name = ""
-    @State private var sticker: Sticker?
-    @State private var picking = false
-    @State private var finished = false
-    @FocusState private var focused: Bool
-    @Environment(\.journal) private var journal
-
-    private enum End { case returned, elsewhere, dropped }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if draft == .group {
-                FolderSticker(color: model.store.nextGroupColor, icon: .folder, tilt: -4)
-                field.font(journal.title(15))
-            } else {
-                let shown = sticker ?? model.store.nextSticker
-                Button { picking = true } label: {
-                    StickerView(shape: shown.shape, color: journal.sticker(shown.color), size: 18, tilt: -4)
-                        .frame(width: 22)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(L("Pick a sticker"))
-                .popover(isPresented: $picking, arrowEdge: .top) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ShapeRow(shape: shown.shape, color: shown.color) { sticker = Sticker($0, shown.color) }
-                        ColourRow(color: Binding(get: { shown.color }, set: { sticker = Sticker(shown.shape, $0) }))
-                    }
-                    .padding(12)
-                    .frame(width: 260)
-                }
-                .testID("new-list-sticker")
-                field
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, draft == .group ? 5 : 6)
-        .dashedSpot(cornerRadius: 10)
-        .id(Self.id)
-        .onAppear { DispatchQueue.main.async { focused = true } }
-        .onDisappear { finish(.elsewhere) }
-    }
-
-    private var field: some View {
-        TextField(draft == .group ? L("Group name") : L("List name"), text: $name)
-            .textFieldStyle(.plain)
-            .focused($focused)
-            .testID(draft == .group ? "new-group-name" : "new-list-name")
-            .onSubmit { finish(.returned) }
-            .onExitCommand { finish(.dropped) }
-            .onChange(of: focused) { _, isFocused in
-                if !isFocused, !picking { finish(.elsewhere) }
-            }
-            .onChange(of: picking) { _, isPicking in
-                if !isPicking { focused = true }
-            }
-    }
-
-    private func finish(_ end: End) {
-        guard !finished else { return }
-        finished = true
-        if end == .dropped {
-            if model.drafting == draft { model.drafting = nil }
-        } else {
-            model.finishDraft(draft, named: name, sticker: sticker, open: end == .returned)
-        }
-    }
-}

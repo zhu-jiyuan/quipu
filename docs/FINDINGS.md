@@ -61,15 +61,15 @@ Judgement calls, where the metadata names a feature but not its exact rule:
 - A task is in My Day when it was added to it today, or when it is due today (with no due date, when
   its reminder is today) and was not removed from My Day today. So the suggestions have no group for
   today.
-- The lists outside groups and the groups share one order, the person's. A new list is named in the
-  bar at the foot of the sidebar and goes at the very bottom; a new group is named at the foot too and
-  goes there; a list made in a group is named in a row where it will appear. Return makes it, and a
-  list then opens ready for its first task; Escape drops it; a click elsewhere makes it with what was
-  typed. A list or a group dragged near a row's top or bottom edge lands where the line shows (a group
-  only among the rows outside groups; the top edge of a group's row means before the group); onto the
-  rest of a group's row a list goes in at the end, and a folded group opens after 0.6 s under it.
-  Existing orders were not converted when this came in: groups numbered before it can show above the
-  lists once, until dragged.
+- The lists outside groups and the groups share one order, the person's. A new list or group is made
+  at once, untitled, where it will stay (a list made from the bar at the foot goes at the very
+  bottom, as does a new group; one made in a group at its end), and opens with the same card as
+  Edit…: Done or Return keeps it, and a list then waits in its add field for its first task; Revert
+  or Escape takes it away again; a click elsewhere keeps it as it is. A list or a group dragged near
+  a row's top or bottom edge lands where the line shows (a group only among the rows outside groups;
+  the top edge of a group's row means before the group); onto the rest of a group's row a list goes
+  in at the end, and a folded group opens after 0.6 s under it. Existing orders were not converted
+  when this came in: groups numbered before it can show above the lists once, until dragged.
 - All keeps its lists' groups in sidebar order. A sort chosen in All orders the tasks inside each group;
   with none chosen, each group keeps its own list's order.
 
@@ -94,14 +94,15 @@ Deliberate departures:
   the same data is made on top of the app's change, so neither is lost, and it empties undo in the
   app, as a change from another Mac does. Signed in, the app sends its changes on.
 - Making lists and groups: the next list's sticker, with a plus on it, in a bar at the foot of the
-  sidebar on the line of the add field makes a list, and its shape and colour can be picked while
-  naming it; new lists take shapes and colours in turn. Dropped on that bar, a list or a group goes
+  sidebar on the line of the add field makes a list, named and dressed on the card Edit… uses; new
+  lists take shapes and colours in turn. Dropped on that bar, a list or a group goes
   to the very bottom, a list leaving its group. Sidebar rows show no ⋯: their menu is the right
   click. A list dropped onto the middle of another makes a group of the two in that list's place (onto
   a list in a group, it joins that group); Move list to › New group… makes one where the list was,
-  after its group if it was in one; ungrouping leaves the lists where the group was. The inbox sits
-  with the smart lists, apart from the lists made: it never goes into a group and takes no list, only
-  tasks. An empty group stays and shows only its next sticker.
+  after its group if it was in one; ungrouping leaves the lists where the group was. The inbox is
+  built in like the smart lists and sits with them: it cannot be changed, duplicated, grouped or put
+  away, only hidden, it takes no list, only tasks, and it hides when empty as they do. An empty group
+  stays and shows only its next sticker.
 - Memories (回忆), which the original does not have, is where finished things are kept: receipts kept
   from a recap, and lists put away. A list put away keeps its group and place but leaves the sidebar,
   My Day, the smart lists, the suggestions, the badge and the reminders; search still finds it (in its

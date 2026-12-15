@@ -495,7 +495,7 @@ private struct ListActions: View {
             }
         }
         Button(L("Print list")) { model.printCurrentList() }
-        if let list {
+        if let list = model.editableList {
             Divider()
             Button(L("Edit list…")) { model.edit(.list(list)) }
         }

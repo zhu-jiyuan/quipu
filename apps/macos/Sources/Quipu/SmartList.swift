@@ -17,6 +17,10 @@ struct SmartList {
     static func of(_ container: Container) -> SmartList? {
         all.first { $0.container == container }
     }
+
+    static var builtIn: [(title: String, key: String)] {
+        all.map { ($0.title, $0.container.smartKey ?? "") } + [(L("Tasks"), Queries.inboxKey)]
+    }
 }
 
 extension TaskList {

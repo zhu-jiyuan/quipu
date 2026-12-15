@@ -29,8 +29,10 @@ final class AppModel {
     var focusAddTask = 0
     var focusSearch = 0
 
-    var editing: SidebarItem?
-    var drafting: SidebarDraft?
+    var editing: SidebarItem? {
+        didSet { if editing != made { made = nil } }
+    }
+    private(set) var made: SidebarItem?
     @ObservationIgnored private(set) var dragging: Dragged?
     private(set) var sidebarDrop: SidebarDrop?
     @ObservationIgnored private var sidebarDropRow: String?
@@ -97,36 +99,41 @@ final class AppModel {
 
     func newList(group: ID? = nil) {
         showSidebar = true
-        editing = nil
         if let group { store.setGroupExpanded(group, true) }
-        drafting = .list(group: group)
+        let id = store.createList(title: L("Untitled list"), group: group)
+        open(.list(id))
+        made = .list(id)
+        editing = .list(id)
     }
 
     func newGroup() {
         showSidebar = true
-        editing = nil
-        drafting = .group
-    }
-
-    func finishDraft(_ draft: SidebarDraft, named name: String, sticker: Sticker?, open: Bool) {
-        if drafting == draft { drafting = nil }
-        guard !name.isBlank else { return }
-        switch draft {
-        case .list(let group):
-            let id = store.createList(title: name.trimmed, group: group, sticker: sticker)
-            if open {
-                self.open(.list(id))
-                focusAddTask += 1
-            }
-        case .group:
-            store.createGroup(name: name.trimmed)
-        }
+        let id = store.createGroup(name: L("Untitled group"))
+        made = .group(id)
+        editing = .group(id)
     }
 
     func edit(_ item: SidebarItem) {
         showSidebar = true
-        drafting = nil
         editing = item
+    }
+
+    func discardMade() {
+        switch made {
+        case .list(let id):
+            if selection == .list(id) { selection = .myDay }
+            store.deleteList(id)
+        case .group(let id):
+            store.ungroup(id)
+        case nil:
+            break
+        }
+        editing = nil
+    }
+
+    var editableList: ID? {
+        guard case .list(let id) = selection, store.state.lists[id]?.isInbox == false else { return nil }
+        return id
     }
 
     func isEditing(_ item: SidebarItem) -> Binding<Bool> {

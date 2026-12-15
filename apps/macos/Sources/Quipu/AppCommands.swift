@@ -71,9 +71,10 @@ struct AppCommands: Commands {
         }
         CommandMenu(L("List")) {
             Button(L("Edit List…")) {
-                if case .list(let id) = model.selection { model.edit(.list(id)) }
+                if let id = model.editableList { model.edit(.list(id)) }
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
+            .disabled(model.editableList == nil)
             Button(L("Hide or Show Completed Tasks")) {
                 let shown = model.queries.showCompleted(in: model.selection)
                 store.setShowCompleted(!shown, for: model.selection)

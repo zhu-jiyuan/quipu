@@ -319,8 +319,15 @@ public struct Queries {
         return Array(pending.sorted { ($0.reminderAt!, $0.id) < ($1.reminderAt!, $1.id) }.prefix(limit))
     }
 
+    public static let inboxKey = "inbox"
+
+    public func builtInKey(_ container: Container) -> String? {
+        if case .list(let id) = container { return state.lists[id]?.isInbox == true ? Self.inboxKey : nil }
+        return container.smartKey
+    }
+
     public func isVisible(_ container: Container) -> Bool {
-        guard let key = container.smartKey, container != .myDay else { return true }
+        guard container != .myDay, let key = builtInKey(container) else { return true }
         if settings.hiddenSmartLists.contains(key) { return false }
         return !settings.hideEmptySmartLists || count(container) > 0
     }

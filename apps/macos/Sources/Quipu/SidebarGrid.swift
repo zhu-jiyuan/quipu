@@ -27,9 +27,6 @@ extension SidebarView {
                 case .group(let group): pocket(group, among: order)
                 }
             }
-            if model.drafting == .group {
-                DraftRow(model: model, draft: .group)
-            }
         }
     }
 
@@ -56,9 +53,6 @@ extension SidebarView {
             GroupHeader(model: model, group: group, lists: lists, index: index) { groupMenu(group) }
             if group.isExpanded {
                 tiles(lists, in: group, among: lists.map { .list($0.id) })
-                if model.drafting == .list(group: group.id) {
-                    DraftRow(model: model, draft: .list(group: group.id))
-                }
             }
         }
         .padding(5)
@@ -77,13 +71,12 @@ extension SidebarView {
                 smartMenu(smart.container)
             }
         }
-        if let inbox = store.state.inbox {
+        if let inbox = store.state.inbox, queries.isVisible(.list(inbox.id)) {
             Tile(model: model, spot: spot(inbox, in: nil, among: []), isStamp: true) {
                 StickerView(shape: inbox.sticker.shape, color: journal.sticker(inbox.sticker.color), size: 28, tilt: stickerTilt(inbox.id, range: 4))
             } actions: {
                 listMenu(inbox)
             }
-            .modifier(ListSpot(model: model, list: inbox))
         }
     }
 
@@ -98,7 +91,7 @@ extension SidebarView {
                 }
                 .modifier(ListSpot(model: model, list: list))
             }
-            if let group, lists.isEmpty, model.drafting != .list(group: group.id) { NewListTile(model: model, group: group) }
+            if let group, lists.isEmpty { NewListTile(model: model, group: group) }
         }
     }
 }

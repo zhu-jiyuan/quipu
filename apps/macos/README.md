@@ -68,27 +68,26 @@ time of their own, so they count with their task.
 ## Lists and groups
 
 Every list has a sticker, a shape in one of the five sticker colours; a group is a folder sticker in a
-colour with an icon on it. Tasks, the inbox that takes what is added without a list, sits with the smart
-lists, apart from the lists made: its sticker can be changed, but it cannot be renamed, moved, grouped
-or put away. The lists outside groups and the groups share one order, which is yours: drag either
-anywhere. One rule per gesture:
+colour with an icon on it. Tasks, the inbox that takes what is added without a list, is built in like
+the smart lists and sits with them: it cannot be changed, only hidden. The lists outside groups and the
+groups share one order, which is yours: drag either anywhere. One rule per gesture:
 
 - Click a list to open it; click anywhere on a group's row to fold or unfold it.
-- The bar at the foot of the sidebar, on the line of the add field, makes a list (⌘L). It shows the
-  sticker the new list will get, with a plus on it, and turns into the row where the list is named; a
-  click on its sticker picks another. Return makes it at the very bottom, under everything, and opens
-  it ready for its first task; Escape drops it; clicking elsewhere makes it too. Under the pointer a
-  group's header shows a small next sticker for a list in that group, named in a row where it will
-  live, and an empty group holds only its next sticker. Shapes and colours come in turn.
+- The bar at the foot of the sidebar, on the line of the add field, makes a list (⌘L): an untitled one
+  at the very bottom, under everything, opened, with the same card as Edit… by it. Type its name and
+  pick its colour and shape there, all shown at once; Done or Return keeps it and leaves you in its add
+  field, Revert or Escape takes it away again, a click elsewhere keeps it as it is. Under the pointer
+  a group's header shows a small next sticker for a list in that group, and an empty group holds only
+  its next sticker; both make the list in the group the same way. Shapes and colours come in turn.
 - A list dropped onto the middle of another makes a group of the two in that list's place, named on
   the group's card that opens with it. Onto a list in a group it joins that group. ⇧⌘L or a right
-  click below the rows makes a group at the very bottom, named there; a list's Move list to › New
-  group… makes one where the list was (after its group, if it was in one). Ungroup lists leaves the
-  lists where the group was.
+  click below the rows makes an untitled group at the very bottom with its card, as New list does; a
+  list's Move list to › New group… makes one where the list was (after its group, if it was in one).
+  Ungroup lists leaves the lists where the group was.
 - Edit… opens a card by the row for the name, colour and shape (a group: icon). Picks show at once;
   Revert, or Escape, puts it back.
-- A right click on a row opens its menu. A right click below the rows makes a list or a group, or
-  brings back hidden smart lists.
+- A right click on a row opens its menu; on a smart list or Tasks it only hides the row. A right click
+  below the rows makes a list or a group, or brings back hidden lists, as Settings › Lists does.
 - Dragging a list, or a group by its row, shows what a drop would do: near a row's top or bottom edge
   it goes before or after that row, a list in or out of a group, a group only among the rows outside
   groups; near the top edge of a group's row it goes before the group. Onto the rest of a group's row
@@ -166,10 +165,10 @@ it in `mise.local.toml`. The server has a repository of its own, `quipu-server`.
 Pushing a tag such as `v1.2.0` runs `.github/workflows/release.yml` on a GitHub-hosted Mac: it runs
 the core's tests, builds the app with version 1.2.0 and the repository's name in its Info.plist, and
 publishes a GitHub Release with `Quipu-1.2.0.dmg` to install from and `Quipu-1.2.0.zip`, which the
-app's own updates use. The release's notes, also shown on the update card, are the `## 1.2.0` section of
-[CHANGELOG.md](../../CHANGELOG.md), taken by `scripts/release-notes.sh`; a tag without one stops before
-anything is built. A tag is `v` and up to three numbers. The build is
-for Apple silicon only (macOS 14 or later), signed ad hoc and not notarized.
+app's own updates use. The release's notes, also shown on the update card, are the tag's message
+(`git tag -a v1.2.0 --cleanup=whitespace -F notes.md`); a tag without one gets the subjects of the
+commits since the tag before. A tag is `v` and up to three numbers. The build is for Apple silicon only
+(macOS 14 or later), signed ad hoc and not notarized.
 
 Because Apple has not checked it, macOS refuses a copy that a browser downloaded the first time it is
 opened, whether it came as the disk image or the zip. Open the disk image, drag Quipu to Applications

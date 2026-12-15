@@ -67,7 +67,7 @@ struct SettingsView: View {
     private var lists: some View {
         Form {
             Section(L("Show lists")) {
-                ForEach(SmartList.all.dropFirst(), id: \.container) { smartToggle($0.container.smartKey ?? "", $0.title) }
+                ForEach(SmartList.builtIn.dropFirst(), id: \.key) { smartToggle($0.key, $0.title) }
                 Toggle(L("Hide list when empty"), isOn: $store.settings.hideEmptySmartLists)
             }
         }

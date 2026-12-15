@@ -908,6 +908,11 @@ private func parse(_ text: String) -> TaskDraft {
         store.addTask(title: "x", to: .important)
         #expect(store.queries.isVisible(.important))
         #expect(!store.queries.isVisible(.completed))
+        let inbox = Container.list(store.state.inbox!.id)
+        #expect(store.queries.isVisible(inbox))
+        store.settings.hiddenSmartLists.insert(Queries.inboxKey)
+        #expect(!store.queries.isVisible(inbox))
+        #expect(store.queries.isVisible(.list(store.createList(title: "Mine"))))
     }
 }
 

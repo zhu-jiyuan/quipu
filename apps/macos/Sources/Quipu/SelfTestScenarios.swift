@@ -465,73 +465,68 @@ extension SelfTest {
         check("on the line of the add field", abs((bar?.midY ?? 0) - (field?.midY ?? -9)) < 1)
         await ui.click("new-list")
         await ui.pause(0.4)
-        check("the next sticker opens a row to name the list", ui.exists("new-list-name"))
-        check("in its own place", abs((ui.frame(of: "new-list-name")?.midY ?? 0) - (bar?.midY ?? -9)) < 2)
-        await ui.click("new-list-sticker")
-        await ui.pause(0.4)
-        if let picker = ui.popover {
-            let shape = Sticker.Shape.allCases.first { $0 != next.shape }!
-            await ui.click("look-shape-\(shape.rawValue)", in: picker)
-            await ui.click("new-list-name")
-            await ui.pause(0.4)
-            check("picking a sticker keeps the row and its focus", ui.exists("new-list-name") && ui.window.firstResponder is NSTextView)
-        } else {
-            check("a click on the row's sticker opens the stickers to pick from", false)
+        guard case .list(let made)? = store.state.sidebarItems.last, let card = ui.popover else {
+            return check("the next sticker makes a list at the foot and opens its card", false)
         }
-        await ui.type("Reading")
-        await ui.snapshot("06a-new-list")
-        await ui.pressReturn()
-        await ui.pause(0.3)
-        let reading = list(titled: "Reading")?.id
-        check("Return makes the list with the typed name", reading != nil)
-        check("with the sticker picked", reading.flatMap { store.state.lists[$0]?.sticker.shape } != next.shape)
-        check("and opens it", reading.map { model.selection == .list($0) } ?? false)
-        check("at the foot of the sidebar, under every group", reading.map { store.state.sidebarItems.last == .list($0) } ?? false)
-        check("and the row is gone", !ui.exists("new-list-name"))
+        check("the next sticker makes an untitled list at the foot, under every group, and opens it",
+              store.state.lists[made]?.title == L("Untitled list") && model.selection == .list(made))
+        check("with the card Edit… opens, ready to type its name", card.firstResponder is NSTextView && ui.exists("look-done"))
+        let shape = Sticker.Shape.allCases.first { $0 != next.shape }!
+        await ui.click("look-shape-\(shape.rawValue)", in: card)
+        await ui.click("look-name", in: card)
+        await ui.type("Reading", in: card)
+        check("the list changes as the card does", store.state.lists[made].map { $0.title == "Reading" && $0.sticker.shape == shape } == true)
+        await ui.snapshot("06a-new-list", of: card)
+        await ui.pressReturn(in: card)
+        await ui.pause(0.4)
+        check("Return keeps it and closes the card", store.state.lists[made] != nil && ui.popover == nil)
         await ui.type("Read a novel")
         await ui.pressReturn()
-        check("and its add field takes the first task", task(titled: "Read a novel")?.listID == reading)
+        check("and its add field takes the first task", task(titled: "Read a novel")?.listID == made)
 
         await ui.click("new-list")
         await ui.pause(0.4)
-        await ui.type("Dropped")
-        await ui.pressEscape()
+        let discarded = store.state.sidebarItems.last
+        if let card = ui.popover { await ui.click("look-revert", in: card) }
         await ui.pause(0.3)
-        check("Escape drops it", !store.state.lists.values.contains { $0.title == "Dropped" } && !ui.exists("new-list-name"))
+        check("Revert takes the new list away again", discarded.map { !store.state.sidebarItems.contains($0) } ?? false && ui.popover == nil)
 
         await ui.click("new-list")
         await ui.pause(0.4)
-        await ui.type("Errands")
+        if let card = ui.popover { await ui.type("Errands", in: card) }
         await ui.click("sidebar-list-Work")
-        await ui.pause(0.3)
+        await ui.pause(0.4)
         let work = list(titled: "Work")?.id
-        check("a click elsewhere makes it too", store.state.lists.values.contains { $0.title == "Errands" } && !ui.exists("new-list-name"))
+        check("a click elsewhere keeps it as typed", list(titled: "Errands") != nil)
         check("and leaves open what was clicked", work.map { model.selection == .list($0) } ?? false)
 
         let later = store.createGroup(name: "Later")
         await ui.pause(0.4)
         await ui.click("group-empty-Later")
         await ui.pause(0.4)
-        check("an empty group's next sticker opens a row in the group", model.drafting == .list(group: later) && ui.exists("new-list-name"))
-        await ui.type("Poems")
-        await ui.pressReturn()
+        check("an empty group's next sticker makes a list in it, with its card", store.state.lists(inGroup: later).count == 1 && ui.popover != nil)
+        if let card = ui.popover {
+            await ui.type("Poems", in: card)
+            await ui.pressReturn(in: card)
+        }
         await ui.pause(0.3)
-        check("and the list is made in it", list(titled: "Poems")?.groupID == later)
+        check("named on the card", list(titled: "Poems")?.groupID == later)
     }
 
     func groupRows() async {
         await ui.menuKey("l", [.command, .shift])
         await ui.pause(0.4)
-        check("New group opens a row to name it", ui.exists("new-group-name"))
-        await ui.type("Hobbies")
-        await ui.pressReturn()
+        guard case .group(let group)? = store.state.sidebarItems.last, let made = ui.popover else {
+            return check("New group makes a group at the foot and opens its card", false)
+        }
+        check("New group makes an untitled group at the foot, with its card", store.state.groups[group]?.name == L("Untitled group"))
+        await ui.type("Hobbies", in: made)
+        await ui.pressReturn(in: made)
         await ui.pause(0.4)
-        let made = store.state.groups.values.first { $0.name == "Hobbies" }
-        check("Return makes the group, a plain folder", made?.icon == .folder)
+        check("Return keeps it, a plain folder named on the card",
+              store.state.groups[group].map { $0.name == "Hobbies" && $0.icon == .folder } == true && ui.popover == nil)
         check("an empty group shows only its next sticker, to make or drag lists to", ui.exists("group-empty-Hobbies"))
-        check("a new group goes last, at the foot of the sidebar", made.map { store.state.sidebarItems.last == .group($0.id) } ?? false)
         await ui.snapshot("06f-empty-group")
-        guard let group = made?.id else { return }
 
         model.edit(.group(group))
         await ui.pause(0.4)
@@ -656,6 +651,10 @@ extension SelfTest {
         check("a list's right click offers moving it", ui.contextMenu("sidebar-list-Work").contains(L("Move list to...")))
         check("a group's right click offers editing it", ui.contextMenu("group-Projects").contains(L("Edit…")))
         check("a smart list's right click can hide it", ui.contextMenu("sidebar-important").contains(L("Hide from sidebar")))
+        check("Tasks' can only hide it, as it is built in too", ui.contextMenu("sidebar-list-Tasks") == [L("Hide from sidebar")])
+        store.settings.hiddenSmartLists.insert(Queries.inboxKey)
+        await ui.pause(0.3)
+        check("and hidden, Tasks leaves the sidebar", !ui.exists("sidebar-list-Tasks"))
         if let bar = ui.frame(of: "new-list") {
             let blank = NSPoint(x: bar.midX, y: ui.window.frame.height - (bar.minY - 20))
             check("the sidebar's blank space offers a new list and group", ui.contextMenu(at: blank).contains(L("New group")))
@@ -782,12 +781,14 @@ extension SelfTest {
 
         await ui.click("new-list")
         await ui.pause(0.4)
-        check("the next sticker at the foot opens a row to name the list", ui.exists("new-list-name"))
-        await ui.type("Garden")
-        await ui.pressReturn()
+        check("the next sticker at the foot makes a list and opens its card", ui.popover != nil)
+        if let card = ui.popover {
+            await ui.type("Garden", in: card)
+            await ui.pressReturn(in: card)
+        }
         await ui.pause(0.4)
         let garden = list(titled: "Garden")?.id
-        check("and Return makes and opens it", garden.map { model.selection == .list($0) } ?? false)
+        check("named on the card, and open", garden.map { model.selection == .list($0) } ?? false)
 
         let stacked = await ui.drag(.list(list(titled: "Home")?.id ?? ""), onto: "sidebar-list-Work")
         await ui.pause(0.5)

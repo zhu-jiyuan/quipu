@@ -101,7 +101,6 @@ final class SelfTest {
         model.showSidebar = true
         model.search = ""
         model.editing = nil
-        model.drafting = nil
         model.selection = .myDay
         model.selectedTasks = []
         store.mutate(recordUndo: false) { $0 = seeded.state }

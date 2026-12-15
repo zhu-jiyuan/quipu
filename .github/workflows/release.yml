@@ -16,9 +16,19 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: Read the release notes
-        run: apps/macos/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+      - name: Write the release notes
+        run: |
+          # checkout records the pushed tag as a plain ref to its commit, which has no message
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ]; then
+            git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > notes.md
+          else
+            previous=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+            git log --no-merges --format='- %s' "${previous:+$previous..}$GITHUB_REF_NAME" > notes.md
+          fi
 
       - name: Test the core
         working-directory: packages/core-swift

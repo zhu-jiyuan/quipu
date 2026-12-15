@@ -3,7 +3,7 @@ import TodoCore
 
 private struct LookCard<Preview: View, Picker: View>: View {
     let title: String
-    let name: Binding<String>?
+    @Binding var name: String
     let namePrompt: String
     @Binding var color: Sticker.Color
     let pickerTitle: String
@@ -19,17 +19,16 @@ private struct LookCard<Preview: View, Picker: View>: View {
             Text(title).font(journal.title(16))
             HStack(spacing: 12) {
                 preview
-                if let name {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L("Name")).font(.caption).foregroundStyle(journal.muted)
-                        TextField(namePrompt, text: name)
-                            .textFieldStyle(.plain)
-                            .font(journal.title(15))
-                            .focused($focused)
-                            .onSubmit(onDone)
-                            .padding(.bottom, 3)
-                            .overlay(alignment: .bottom) { Rectangle().fill(journal.ink).frame(height: 1.2) }
-                    }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("Name")).font(.caption).foregroundStyle(journal.muted)
+                    TextField(namePrompt, text: $name)
+                        .textFieldStyle(.plain)
+                        .font(journal.title(15))
+                        .focused($focused)
+                        .onSubmit(onDone)
+                        .padding(.bottom, 3)
+                        .overlay(alignment: .bottom) { Rectangle().fill(journal.ink).frame(height: 1.2) }
+                        .testID("look-name")
                 }
             }
             Text(L("Colour")).font(.caption).foregroundStyle(journal.muted)
@@ -62,9 +61,7 @@ private struct LookCard<Preview: View, Picker: View>: View {
         .padding(14)
         .frame(width: 300)
         .onExitCommand(perform: onRevert)
-        .onAppear {
-            if name != nil { DispatchQueue.main.async { focused = true } }
-        }
+        .onAppear { DispatchQueue.main.async { focused = true } }
     }
 }
 
@@ -80,7 +77,7 @@ struct ListLookEditor: View {
         self.listID = listID
         let list = model.store.state.lists[listID]
         _original = State(initialValue: list)
-        _name = State(initialValue: list?.title ?? "")
+        _name = State(initialValue: model.made == .list(listID) ? "" : list?.title ?? "")
     }
 
     var body: some View {
@@ -89,12 +86,12 @@ struct ListLookEditor: View {
         let sticker = list?.sticker ?? Sticker(.circle, .blue)
         LookCard(
             title: L("List"),
-            name: list?.isInbox == false ? $name : nil,
-            namePrompt: L("List name"),
+            name: $name,
+            namePrompt: original?.title ?? "",
             color: Binding(get: { sticker.color }, set: { store.setSticker(Sticker(sticker.shape, $0), list: listID) }),
             pickerTitle: L("Shape"),
             onRevert: revert,
-            onDone: { model.editing = nil }
+            onDone: done
         ) {
             StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: 40, tilt: -8)
                 .frame(width: 44, height: 44)
@@ -104,7 +101,13 @@ struct ListLookEditor: View {
         .onChange(of: name) { store.renameList(listID, to: name.isBlank ? original?.title ?? "" : name) }
     }
 
+    private func done() {
+        if model.made == .list(listID) { model.focusAddTask += 1 }
+        model.editing = nil
+    }
+
     private func revert() {
+        if model.made == .list(listID) { return model.discardMade() }
         if let original {
             model.store.setSticker(original.sticker, list: listID)
             model.store.renameList(listID, to: original.title)
@@ -125,7 +128,7 @@ struct GroupLookEditor: View {
         self.groupID = groupID
         let group = model.store.state.groups[groupID]
         _original = State(initialValue: group)
-        _name = State(initialValue: group?.name ?? "")
+        _name = State(initialValue: model.made == .group(groupID) ? "" : group?.name ?? "")
     }
 
     var body: some View {
@@ -136,7 +139,7 @@ struct GroupLookEditor: View {
         LookCard(
             title: L("Group"),
             name: $name,
-            namePrompt: L("e.g. Projects"),
+            namePrompt: original?.name ?? "",
             color: Binding(get: { color }, set: { store.setGroupLook(groupID, color: $0, icon: icon) }),
             pickerTitle: L("Icon"),
             onRevert: revert,
@@ -170,6 +173,7 @@ struct GroupLookEditor: View {
     }
 
     private func revert() {
+        if model.made == .group(groupID) { return model.discardMade() }
         if let original {
             model.store.setGroupLook(groupID, color: original.color, icon: original.icon)
             model.store.renameGroup(groupID, to: original.name)
