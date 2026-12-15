@@ -41,6 +41,7 @@ struct QuipuApp: App {
         _model = State(initialValue: model)
         _themes = State(initialValue: themes)
         _services = State(initialValue: Services(model: model, themes: themes))
+        delegate.reopen = model.reopen
     }
 
     private static func makeModel() -> AppModel {
@@ -88,7 +89,7 @@ struct QuipuApp: App {
     }
 
     var body: some Scene {
-        Window("Quipu", id: "main") {
+        Window("Quipu", id: AppModel.windowID) {
             ContentView(model: model, services: services)
                 .journal(themes.journal)
                 .frame(minWidth: 420, minHeight: 420)
@@ -123,10 +124,17 @@ extension CommandLine {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    var reopen: () -> Void = {}
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(QuipuApp.stage.policy)
         QuipuApp.stage.show(nil)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        reopen()
+        return false
+    }
 }

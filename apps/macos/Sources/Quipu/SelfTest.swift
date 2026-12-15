@@ -65,6 +65,7 @@ final class SelfTest {
             "update-install": updateInstall,
             "account": account,
             "command-line": commandLine,
+            "reopen": reopenFromTheDock,
         ]
     }
 

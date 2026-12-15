@@ -984,5 +984,28 @@ extension SelfTest {
                   && task(titled: "From another Mac") != nil)
         settings.close()
     }
+
+    func reopenFromTheDock() async {
+        ui.window.performClose(nil)
+        await ui.pause(0.6)
+        check("the close button closes the window", !ui.window.isVisible)
+        await ui.clickDockIcon()
+        check("a click on the Dock icon brings it back as it was", ui.window.isVisible && ui.exists("sidebar-list-Work"))
+
+        await ui.menuKey(",")
+        await ui.pause(0.8)
+        let settings = NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.contains("Settings") == true }
+        ui.window.performClose(nil)
+        await ui.pause(0.6)
+        await ui.clickDockIcon()
+        check("even while Settings is still open", settings != nil && ui.window.isVisible)
+        settings?.close()
+
+        ui.window.performClose(nil)
+        await ui.pause(0.6)
+        model.bringToFront()
+        await ui.pause(0.6)
+        check("and so does Open Quipu in the menu bar", ui.window.isVisible)
+    }
 }
 #endif

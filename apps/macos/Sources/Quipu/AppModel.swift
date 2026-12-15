@@ -289,8 +289,10 @@ final class AppModel {
         }
     }
 
+    static let windowID = "main"
+
     var mainWindow: NSWindow? {
-        NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }
+        NSApp.windows.first { $0.identifier?.rawValue == Self.windowID }
     }
 
     func setMinified(_ minified: Bool) {
@@ -305,6 +307,10 @@ final class AppModel {
 
     func bringToFront() {
         stage.show(mainWindow)
+    }
+
+    func reopen() {
+        if mainWindow?.isVisible != true { bringToFront() }
     }
 
     func printCurrentList() {

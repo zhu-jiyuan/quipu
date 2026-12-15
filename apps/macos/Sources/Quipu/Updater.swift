@@ -30,10 +30,10 @@ final class Updater {
     @ObservationIgnored private let latest: URL
     @ObservationIgnored private let store: TodoStore
     @ObservationIgnored private let transport: Transport
-    @ObservationIgnored private let relaunch: (URL) -> Void
+    @ObservationIgnored private let relaunch: @MainActor (URL) -> Void
     @ObservationIgnored private var work: Task<Void, Never>?
 
-    init?(installedAt bundle: URL, store: TodoStore, transport: Transport, relaunch: @escaping (URL) -> Void) {
+    init?(installedAt bundle: URL, store: TodoStore, transport: Transport, relaunch: @escaping @MainActor (URL) -> Void) {
         let info = Self.info(of: bundle)
         guard let latest = (info["QuipuRepository"] as? String).flatMap(Release.latest),
               let bundleID = info["CFBundleIdentifier"] as? String,
@@ -74,7 +74,7 @@ final class Updater {
         guard let download = release.download, canInstall(release) else { return }
         start(.downloading(release, 0)) { [self] in
             try await replaceBundle(with: release, from: download)
-            relaunch(bundle)
+            await relaunch(bundle)
             return nil
         } failed: { .failed($0, release) }
     }
@@ -170,12 +170,16 @@ final class Updater {
 
     private static let replacedProcess = "QUIPU_REPLACED_PROCESS"
 
-    static func relaunchApp(_ bundle: URL) {
+    @MainActor static func relaunchApp(_ bundle: URL) {
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         open.arguments = ["-n", bundle.path, "--args"] + CommandLine.arguments.dropFirst()
         open.environment = ProcessInfo.processInfo.environment.merging([replacedProcess: "\(getpid())"]) { $1 }
         try? open.run()
+        // AppKit does not quit while a sheet is up, and the update's own still is.
+        for window in NSApp.windows {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        }
         NSApp.terminate(nil)
     }
 

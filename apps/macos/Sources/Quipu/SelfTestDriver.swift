@@ -121,6 +121,16 @@ final class Driver {
         await press("\u{1b}", keyCode: 53, in: window)
     }
 
+    func clickDockIcon() async {
+        let reopen = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
+            targetDescriptor: .currentProcess(), returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        _ = try? reopen.sendEvent(options: [.noReply], timeout: 1)
+        await pause(0.8)
+    }
+
     private func press(_ characters: String, keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) async {
         let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
