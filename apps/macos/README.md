@@ -37,9 +37,11 @@ setting.
 
 ## Memories (回忆)
 
-⌘⇧P, or 回忆 beside the date at the top of the sidebar, opens what has been kept: receipts and
+⌘⇧P, or the pocket beside the date at the top of the sidebar, opens what has been kept: receipts and
 finished lists, by month, the latest first, with the one picked shown beside them. Making a receipt is
-one way to keep something; putting a finished list away is the other.
+one way to keep something; putting a finished list away is the other. The pocket shows a receipt if one
+is kept and the sticker of the list put away last. Its number counts what was kept since 回忆 was last
+open on this Mac, from here or another Mac, and goes as soon as 回忆 is opened.
 
 - A list goes into 回忆 from its right-click menu, or from its header once every task in it is done.
   It leaves the sidebar, and its tasks leave My Day, the smart lists, the suggestions, the badge and

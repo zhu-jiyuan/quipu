@@ -46,6 +46,7 @@ final class SelfTest {
             "drafting": draftingWithAI,
             "recap": recap,
             "memories": memories,
+            "memory-pocket": memoryPocket,
             "new-list": newList,
             "groups": groupRows,
             "list-card": listCard,

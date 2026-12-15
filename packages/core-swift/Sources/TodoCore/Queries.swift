@@ -52,6 +52,11 @@ public struct Queries {
         self.calendar = calendar
     }
 
+    public var unseenMemories: Int {
+        guard let seen = settings.memoriesSeenAt else { return 0 }
+        return state.keptRecaps.values.filter { $0.keptAt > seen }.count + state.archivedLists.filter { $0.archivedAt! > seen }.count
+    }
+
     public func plannedDay(_ task: TodoTask) -> Day? {
         task.dueDay ?? task.reminderAt.map { Day($0, calendar: calendar) }
     }

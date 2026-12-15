@@ -38,7 +38,7 @@ struct ContentView: View {
         .background(PaperBackground())
         .overlay(alignment: .bottom) { errorBanner }
         .overlay(alignment: .bottom) { toast }
-        .sheet(isPresented: $model.showMemories) { MemoriesSheet(model: model).journal(journal) }
+        .sheet(isPresented: $model.showMemories, onDismiss: model.store.markMemoriesSeen) { MemoriesSheet(model: model).journal(journal) }
         .sheet(isPresented: showsUpdate) { model.updater.map { UpdateSheet(updater: $0).journal(journal) } }
         .onChange(of: model.store.state) {
             services.sync()

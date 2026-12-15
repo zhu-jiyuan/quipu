@@ -239,6 +239,7 @@ private let chinese: [String: String] = [
     "Memories": "回忆",
     "Memories…": "回忆…",
     "Memories (⌘⇧P)": "回忆（⌘⇧P）",
+    "%d new": "%d 个新的",
     "Make a receipt": "做一张小票",
     "Keep in Memories": "收进回忆",
     "Kept in Memories": "已收进回忆",

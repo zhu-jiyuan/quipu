@@ -212,7 +212,7 @@ private struct SlotBackground: View {
     }
 }
 
-private struct CountBadge: View {
+struct CountBadge: View {
     let count: Int
     @Environment(\.journal) private var journal
 

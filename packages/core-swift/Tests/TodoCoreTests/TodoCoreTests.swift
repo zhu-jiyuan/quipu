@@ -554,6 +554,23 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(store.state.tasks[id] != nil)
     }
 
+    @Test func memoriesMadeSinceTheLastLookAreNew() throws {
+        var clock = monday
+        let store = try TodoStore(now: { clock }, calendar: utc)
+        #expect(store.queries.unseenMemories == 0)
+        clock += 60
+        let trip = store.createList(title: "Trip")
+        store.archiveLists([trip])
+        store.keepRecap("{}")
+        #expect(store.queries.unseenMemories == 2)
+        store.markMemoriesSeen()
+        #expect(store.queries.unseenMemories == 0)
+        clock += 60
+        store.restoreList(trip)
+        store.archiveLists([trip])
+        #expect(store.queries.unseenMemories == 1)
+    }
+
     @Test func tasksShowsAsABuiltInWhateverItsStoredSticker() throws {
         let store = try makeStore()
         #expect(store.state.inbox?.displaySticker == Sticker(.circle, .sage))
@@ -1029,6 +1046,14 @@ private func parse(_ text: String) -> TaskDraft {
         directory.appendingPathComponent("todo.sqlite").path
     }
 
+    @Test func theFirstOpeningCountsAsALookAtMemories() throws {
+        let file = directory.appendingPathComponent("settings.json")
+        try Data(#"{"badge":"never"}"#.utf8).write(to: file)
+        _ = try TodoStore(settingsFile: file, now: { monday }, calendar: utc)
+        let saved = try AppSettings(json: Data(contentsOf: file))
+        #expect(saved.memoriesSeenAt == monday && saved.badge == .never)
+    }
+
     @Test func eachAppKeepsItsDataInAFolderOfItsName() throws {
         let release = directory.appendingPathComponent("Quipu.app")
         try FileManager.default.createDirectory(at: release.appendingPathComponent("Contents"), withIntermediateDirectories: true)
@@ -1134,8 +1159,10 @@ private func parse(_ text: String) -> TaskDraft {
 
     @Test func settingsAreSavedAsTheyChangeAndReadBack() throws {
         let file = directory.appendingPathComponent("settings.json")
-        let store = try TodoStore(settingsFile: file)
-        #expect(store.settings == AppSettings())
+        let store = try TodoStore(settingsFile: file, now: { monday }, calendar: utc)
+        var fresh = AppSettings()
+        fresh.memoriesSeenAt = monday
+        #expect(store.settings == fresh)
         store.settings.badge = .never
         store.setSort(SortOrder(type: .dueDate), for: .important)
         #expect(try TodoStore(settingsFile: file).settings == store.settings)

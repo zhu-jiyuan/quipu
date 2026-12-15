@@ -43,6 +43,11 @@ public final class TodoStore {
             let inbox = TaskList(title: "Tasks", position: 0, isInbox: true, sticker: Sticker(.square, .blue), createdAt: now())
             mutate(recordUndo: false) { if $0.inbox == nil { $0.lists[inbox.id] = inbox } }
         }
+        if settings.memoriesSeenAt == nil { markMemoriesSeen() }
+    }
+
+    public func markMemoriesSeen() {
+        settings.memoriesSeenAt = now()
     }
 
     public static func standardDirectory(for app: Bundle?) -> URL {

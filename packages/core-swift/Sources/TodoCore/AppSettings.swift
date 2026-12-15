@@ -27,6 +27,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var openAIModel = ""
     public var checkForUpdates = true
     public var lastUpdateCheck: Day?
+    public var memoriesSeenAt: Date?
 
     public init() {}
 

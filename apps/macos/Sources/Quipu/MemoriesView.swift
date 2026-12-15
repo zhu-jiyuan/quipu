@@ -47,6 +47,7 @@ struct MemoriesSheet: View {
         .onAppear {
             if let shown = model.shownMemory { selection = shown }
             model.shownMemory = nil
+            store.markMemoriesSeen()
         }
     }
 
@@ -301,5 +302,101 @@ private struct ReceiptThumbnail: View {
         .frame(width: 32, height: 44)
         .rotationEffect(journal.tilt(-4))
         .frame(width: 36)
+    }
+}
+
+struct MemoryPocket: View {
+    let unseen: Int
+    @State private var hovering = false
+    @State private var drops = 0
+    @Environment(\.journal) private var journal
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let lift = hovering && !reduceMotion
+        ZStack(alignment: .bottom) {
+            StickerView(shape: .heart, color: journal.sticker(.pink), size: 13, tilt: lift ? -22 : -12)
+                .offset(x: lift ? -9 : -7, y: lift ? -19 : -14)
+            slip
+                .rotationEffect(journal.tilt(lift ? 15 : 9))
+                .offset(x: lift ? 7 : 5, y: lift ? -14 : -9)
+                .keyframeAnimator(initialValue: CGFloat.zero, trigger: drops) { content, fall in
+                    content.offset(y: fall)
+                } keyframes: { _ in
+                    KeyframeTrack {
+                        LinearKeyframe(-30, duration: 0.001)
+                        SpringKeyframe(0, spring: Spring(duration: 0.5, bounce: 0.2))
+                    }
+                }
+            front
+                .keyframeAnimator(initialValue: CGFloat(1), trigger: drops) { content, squash in
+                    content.scaleEffect(x: 2 - squash, y: squash, anchor: .bottom)
+                } keyframes: { _ in
+                    KeyframeTrack {
+                        LinearKeyframe(1, duration: 0.2)
+                        CubicKeyframe(0.84, duration: 0.08)
+                        SpringKeyframe(1, spring: .bouncy)
+                    }
+                }
+        }
+        .frame(width: 34, height: 20, alignment: .bottom)
+        .rotationEffect(.degrees(lift ? -4 : 0), anchor: .bottom)
+        .scaleEffect(lift ? 1.06 : 1, anchor: .bottom)
+        .overlay(alignment: .topTrailing) {
+            if unseen > 0 {
+                CountBadge(count: unseen)
+                    .offset(x: 9, y: -15)
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.55), value: lift)
+        .animation(.spring(response: 0.35, dampingFraction: 0.55), value: unseen)
+        .onHover { hovering = $0 }
+        .onChange(of: unseen) { old, new in
+            if new > old, !reduceMotion { drops += 1 }
+        }
+    }
+
+    private var front: some View {
+        ZStack(alignment: .bottom) {
+            if journal.stickers {
+                PocketShape()
+                    .stroke(journal.stickerBorder, style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
+                    .shadow(color: .black.opacity(0.25), radius: 1.2, y: 1)
+            }
+            PocketShape().fill(journal.kraft)
+            Capsule().fill(journal.card.opacity(0.45)).frame(width: 18, height: 1.2).offset(y: -5)
+        }
+        .frame(width: 30, height: 17)
+    }
+
+    private var slip: some View {
+        ZStack(alignment: .top) {
+            TornPaper(top: true, tooth: 4, depth: 2).fill(journal.card).shadow(color: .black.opacity(0.22), radius: 1, y: 0.6)
+            VStack(alignment: .leading, spacing: 2.2) {
+                ForEach([0.8, 0.55, 0.7, 0.45], id: \.self) { width in
+                    Capsule().fill(journal.muted.opacity(0.55)).frame(width: 9 * width, height: 1.3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 3)
+            .padding(.top, 5)
+        }
+        .frame(width: 15, height: 22)
+    }
+}
+
+private struct PocketShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let radius = rect.height * 0.32
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY), control: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.44))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX - radius, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
+        path.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - radius), control: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }

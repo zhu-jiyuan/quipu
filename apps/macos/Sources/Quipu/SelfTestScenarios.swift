@@ -347,6 +347,23 @@ extension SelfTest {
         check("the list is in the sidebar again", ui.exists("sidebar-list-Trip"))
     }
 
+    func memoryPocket() async {
+        check("with nothing new the pocket carries no number", ui.exists("sidebar-recap") && ui.text("sidebar-recap") == nil)
+        store.archiveLists([store.createList(title: "Trip")])
+        await ui.pause(0.4)
+        check("a list put away since the last look shows as new on the pocket", ui.text("sidebar-recap") == "1")
+        await ui.pause(1.2)
+        await ui.snapshot("14b-memory-pocket-new")
+        await ui.click("sidebar-recap")
+        await ui.pause(0.6)
+        guard let sheet = ui.window.attachedSheet else { return check("the pocket opens 回忆", false) }
+        check("the pocket opens 回忆, and its number goes once seen", ui.exists("memories-sheet") && ui.text("sidebar-recap") == nil)
+        store.archiveLists([store.createList(title: "Camping")])
+        await ui.click("memories-close", in: sheet)
+        await ui.pause(0.4)
+        check("what is put away while 回忆 is open is seen too", ui.text("sidebar-recap") == nil)
+    }
+
     func completingAndStarring() async {
         store.addTask(title: "Buy milk", to: .myDay)
         await ui.pause(0.6)

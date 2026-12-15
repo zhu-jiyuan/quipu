@@ -622,9 +622,10 @@ private struct Barcode: View {
 
 struct TornPaper: Shape {
     let top: Bool
+    var tooth: CGFloat = 12
+    var depth: CGFloat = 6
 
     func path(in rect: CGRect) -> Path {
-        let tooth: CGFloat = 12, depth: CGFloat = 6
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY + (top ? depth : 0)))
         var x = rect.minX

@@ -12,6 +12,7 @@ struct Journal {
     let line: Color
     let stickerBorder: Color
     let alert: Color
+    let kraft: Color
     var stickers: Bool { theme.stickers }
 
     private let bodyDescriptor: NSFontDescriptor?
@@ -28,6 +29,8 @@ struct Journal {
         line = Color(theme.paperLineColor)
         stickerBorder = Color(theme.stickerBorder)
         alert = Color(theme.color(.coral).mixed(with: theme.foreground, 0.45))
+        kraft = Color(theme.color(.butter).mixed(with: theme.color(.coral), 0.25).mixed(with: theme.selectionBackground, 0.16)
+            .mixed(with: theme.foreground, 0.04))
         bodySize = config.fontSize
         bodyDescriptor = Self.descriptor(config.fontFamilies)
         titleDescriptor = Self.descriptor(config.titleFontFamilies)

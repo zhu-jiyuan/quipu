@@ -85,6 +85,9 @@ of the sidebar and `Queries.isActive` out of every smart list, suggestion, badge
 puts its hits in `.hitMemories`. A kept receipt is a `KeptRecap` whose `content` is the app's
 `RecapContent` as JSON, so it stays as printed. `MemoriesSheet` (MemoriesView.swift) shows both and
 owns the sheet's frame and toast; `RecapMaker` (RecapView.swift), shown inside it, makes a receipt.
+The sidebar opens it from `MemoryPocket`, whose number is `Queries.unseenMemories`: what was kept after
+`settings.memoriesSeenAt`, which `store.markMemoriesSeen()` sets as the sheet opens and closes, and
+which a store sets when it first opens, so what was there before is not new.
 
 **Persistence.** `Database` is a thin sqlite3 wrapper. Schema changes are appended to the `migrations`
 array; `PRAGMA user_version` tracks what has been applied. `AppSettings` (AppSettings.swift) is not in

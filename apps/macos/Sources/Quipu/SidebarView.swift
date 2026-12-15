@@ -310,19 +310,16 @@ struct SidebarView: View {
             .font(.system(size: 13))
             .foregroundStyle(journal.muted)
             Spacer(minLength: 4)
+            let unseen = queries.unseenMemories
             Button { model.showMemory() } label: {
-                ViewThatFits(in: .horizontal) {
-                    Label(L("Memories"), systemImage: "archivebox").fixedSize()
-                    Image(systemName: "archivebox")
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(journal.muted)
-                .contentShape(Rectangle())
+                MemoryPocket(unseen: unseen).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .layoutPriority(1)
+            .buttonStyle(PressableStyle())
+            .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 8 }
             .help(L("Memories (⌘⇧P)"))
-            .testID("sidebar-recap")
+            .accessibilityLabel(L("Memories"))
+            .accessibilityValue(unseen > 0 ? L("%d new", unseen) : "")
+            .testID("sidebar-recap", value: unseen > 0 ? "\(unseen)" : nil)
         }
         .padding(.leading, 24)
         .padding(.trailing, 16)
