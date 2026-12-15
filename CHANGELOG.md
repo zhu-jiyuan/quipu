@@ -4,6 +4,30 @@ What each release of Quipu brings, the newest first. A version's section is the 
 release and of the card Quipu shows when that version is out, so it is written for the people using
 Quipu. Releasing a version needs its section here.
 
+## 0.0.5 — 2026-12-15
+
+**New**
+
+- Put lists and groups in any order. Drag a group by its row to anywhere among your lists, and drop a
+  list near the top edge of a group's row to put it just before the group.
+
+**Changed**
+
+- Tasks due today are in My Day without being added. Remove one and it stays out for the rest of the
+  day. The "Auto populate tasks in My Day" setting is gone.
+- New list sits at the foot of the sidebar, on the line of the add field. Click it or press ⌘L and name
+  the list right there; the list goes at the very bottom, and so does a new group.
+- A group made by dropping a list onto another, or with Move list to › New group…, takes that list's
+  place, and Ungroup lists leaves the lists where the group was.
+- A list or a group dropped on New list goes to the very bottom; a list leaves its group on the way.
+- Sidebar rows no longer show ⋯ under the pointer, so the count stays put. Right-click a row for its
+  menu.
+
+**Upgrading**
+
+Groups made before 0.0.5 can show above your lists after the update. Drag them where you want them;
+the order you set then stays.
+
 ## 0.0.4 — 2026-12-15
 
 **New**
