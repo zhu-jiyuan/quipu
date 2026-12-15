@@ -13,5 +13,6 @@ TaskDraft       A task before it is added, with where each detail was read
 ThemeFile       Theme and config files
 Release         GitHub's latest release: versions, the download, whether a bundle is the update
 Sync*           What is synced as JSON rows, what the server is owed, merging its answers, sending rounds
-Database        SQLite with migrations
+Account         The session in account.json: whose data this is on the server
+Database        SQLite with migrations; a write is planned under the lock, on what another program wrote
 ```

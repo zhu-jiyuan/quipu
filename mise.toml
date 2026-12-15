@@ -12,11 +12,11 @@ depends = ["macos:build"]
 
 [tasks.test]
 description = "Run every unit test suite"
-depends = ["core:test"]
+depends = ["core:test", "cli:test"]
 
 [tasks.clean]
 description = "Remove build caches and test output in every project"
-depends = ["core:clean", "macos:clean"]
+depends = ["core:clean", "cli:clean", "macos:clean"]
 
 [tasks.rea]
 description = "Run the REA reverse-engineering CLI: mise run rea -- <command>"
@@ -30,6 +30,16 @@ run = "swift test"
 [tasks."core:clean"]
 description = "Remove the Swift core's build cache"
 dir = "packages/core-swift"
+run = "rm -rf .build"
+
+[tasks."cli:test"]
+description = "Run the command line's tests"
+dir = "apps/cli"
+run = "swift test"
+
+[tasks."cli:clean"]
+description = "Remove the command line's build cache"
+dir = "apps/cli"
 run = "rm -rf .build"
 
 [tasks."macos:build"]

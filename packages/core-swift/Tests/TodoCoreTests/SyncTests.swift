@@ -473,7 +473,7 @@ private func act(_ store: TodoStore, _ random: inout Seeded) {
         #expect(server.state == reopened.state)
 
         reopened.unlink()
-        #expect(try Database(path: path).loadLedger() == SyncLedger())
+        #expect(try Database(path: path).load().ledger == SyncLedger())
     }
 }
 

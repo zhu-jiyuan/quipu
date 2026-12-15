@@ -64,6 +64,7 @@ final class SelfTest {
             "update-check": updateCheck,
             "update-install": updateInstall,
             "account": account,
+            "command-line": commandLine,
         ]
     }
 
@@ -236,7 +237,7 @@ final class FakeCloud {
         switch (request.httpMethod ?? "", request.url?.path ?? "") {
         case ("POST", "/auth/github"):
             guard invited else { return reply(403) }
-            return reply(200, try JSONEncoder().encode(Cloud.Account(login: "ada", space: Self.space, token: "self-test")))
+            return reply(200, try JSONEncoder().encode(Account(login: "ada", space: Self.space, token: "self-test")))
         case ("POST", "/sync"):
             guard request.value(forHTTPHeaderField: "Authorization") == "Bearer self-test" else { return reply(401) }
             let asked = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
@@ -271,7 +272,7 @@ extension Cloud {
     static func selfTest(store: TodoStore, in folder: URL) -> Cloud {
         let fake = FakeCloud.shared
         return Cloud(
-            server: URL(string: "https://sync.self-test")!, store: store, file: folder.appendingPathComponent("account.json"),
+            server: URL(string: "https://sync.self-test")!, store: store, file: Account.file(in: folder),
             transport: { request in try await MainActor.run { try fake.answer(request) } },
             browse: { page in
                 fake.browsed.append(page)

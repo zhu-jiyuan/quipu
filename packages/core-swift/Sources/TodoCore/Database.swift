@@ -9,6 +9,8 @@ private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.sel
 
 public final class Database {
     private var handle: OpaquePointer?
+    // SQLite changes a connection's data_version only for what other connections commit.
+    private var seenVersion = 0
 
     static let migrations: [String] = [
         """
@@ -93,8 +95,20 @@ public final class Database {
         guard sqlite3_open(path, &handle) == SQLITE_OK else {
             throw DatabaseError(description: "Cannot open database at \(path)")
         }
+        sqlite3_busy_timeout(handle, 5000)
         try exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
         try migrate()
+        seenVersion = try dataVersion()
+    }
+
+    var isChangedElsewhere: Bool {
+        (try? dataVersion()).map { $0 != seenVersion } ?? false
+    }
+
+    private func dataVersion() throws -> Int {
+        var version = 0
+        try query("PRAGMA data_version") { version = $0.int(0) }
+        return version
     }
 
     deinit { sqlite3_close(handle) }
@@ -195,7 +209,33 @@ public final class Database {
         }
     }
 
-    public func load() throws -> TodoState {
+    public typealias Snapshot = (state: TodoState, ledger: SyncLedger)
+    typealias Change = (from: TodoState, to: TodoState, ledger: (from: SyncLedger?, to: SyncLedger?))
+
+    public func load() throws -> Snapshot {
+        try exec("BEGIN")
+        defer { try? exec("COMMIT") }
+        return try loadSnapshot()
+    }
+
+    private func loadSnapshot() throws -> Snapshot {
+        let version = try dataVersion()
+        let loaded = (try loadState(), try loadLedger())
+        seenVersion = version
+        return loaded
+    }
+
+    // The plan is made while this connection holds the write lock: if another one committed since the last
+    // load, the plan is given what is there now, and nothing can commit in between.
+    func write(_ plan: (_ latest: Snapshot?) -> Change?) throws {
+        try transaction {
+            let latest = try dataVersion() == seenVersion ? nil : try loadSnapshot()
+            guard let change = plan(latest) else { return }
+            try apply(from: change.from, to: change.to, ledger: change.ledger)
+        }
+    }
+
+    private func loadState() throws -> TodoState {
         var state = TodoState()
         try query("SELECT id, name, position, is_expanded, color, icon FROM list_groups") { r in
             let group = ListGroup(
@@ -266,7 +306,7 @@ public final class Database {
         return state
     }
 
-    public func loadLedger() throws -> SyncLedger {
+    private func loadLedger() throws -> SyncLedger {
         var marks: [ID: SyncMark] = [:]
         var cursors: [ID: Int] = [:]
         let decoder = JSONDecoder()
@@ -278,28 +318,26 @@ public final class Database {
         return SyncLedger(pending: marks, cursors: cursors)
     }
 
-    public func apply(from old: TodoState, to new: TodoState, ledger: (from: SyncLedger?, to: SyncLedger?)) throws {
-        try transaction {
-            try keep(ledger.from?.marks ?? [:], ledger.to?.marks ?? [:], in: "sync_marks", as: "fields") { mark in
-                guard case .fields(let names) = mark else { return .text(nil) }
-                return .text(String(decoding: try JSONEncoder().encode(names.sorted()), as: UTF8.self))
-            }
-            try keep(ledger.from?.cursors ?? [:], ledger.to?.cursors ?? [:], in: "sync_cursors", as: "seq") {
-                .int(Int64($0))
-            }
-            try upsertChanged(old.groups, new.groups, upsert)
-            try upsertChanged(old.lists, new.lists, upsert)
-            try upsertChanged(old.tasks, new.tasks, upsert)
-            try upsertChanged(old.steps, new.steps, upsert)
-            try upsertChanged(old.attachments, new.attachments, upsert)
-            try upsertChanged(old.keptRecaps, new.keptRecaps, upsert)
-            try deleteRemoved(old.keptRecaps, new.keptRecaps, "kept_recaps")
-            try deleteRemoved(old.attachments, new.attachments, "attachments")
-            try deleteRemoved(old.steps, new.steps, "steps")
-            try deleteRemoved(old.tasks, new.tasks, "tasks")
-            try deleteRemoved(old.lists, new.lists, "lists")
-            try deleteRemoved(old.groups, new.groups, "list_groups")
+    private func apply(from old: TodoState, to new: TodoState, ledger: (from: SyncLedger?, to: SyncLedger?)) throws {
+        try keep(ledger.from?.marks ?? [:], ledger.to?.marks ?? [:], in: "sync_marks", as: "fields") { mark in
+            guard case .fields(let names) = mark else { return .text(nil) }
+            return .text(String(decoding: try JSONEncoder().encode(names.sorted()), as: UTF8.self))
         }
+        try keep(ledger.from?.cursors ?? [:], ledger.to?.cursors ?? [:], in: "sync_cursors", as: "seq") {
+            .int(Int64($0))
+        }
+        try upsertChanged(old.groups, new.groups, upsert)
+        try upsertChanged(old.lists, new.lists, upsert)
+        try upsertChanged(old.tasks, new.tasks, upsert)
+        try upsertChanged(old.steps, new.steps, upsert)
+        try upsertChanged(old.attachments, new.attachments, upsert)
+        try upsertChanged(old.keptRecaps, new.keptRecaps, upsert)
+        try deleteRemoved(old.keptRecaps, new.keptRecaps, "kept_recaps")
+        try deleteRemoved(old.attachments, new.attachments, "attachments")
+        try deleteRemoved(old.steps, new.steps, "steps")
+        try deleteRemoved(old.tasks, new.tasks, "tasks")
+        try deleteRemoved(old.lists, new.lists, "lists")
+        try deleteRemoved(old.groups, new.groups, "list_groups")
     }
 
     private func upsertChanged<T: Equatable>(_ old: [ID: T], _ new: [ID: T], _ write: (T) throws -> Void) throws {

@@ -16,15 +16,19 @@ On a Mac with Apple silicon and macOS 14 or later, in Terminal:
 curl -fsSL https://raw.githubusercontent.com/zhu-jiyuan/quipu/main/apps/macos/scripts/install.sh | sh
 ```
 
-This puts the latest release in Applications and opens it. Run again, it replaces that copy with the
-latest, though Quipu also updates itself. A release can be downloaded from its page as well, but macOS
-refuses a copy that a browser downloaded until it is allowed in System Settings:
-[apps/macos/README.md](apps/macos/README.md#releases-and-updates) says how.
+This puts the latest release in Applications and opens it, and the `quipu` command in `~/.local/bin`.
+Run again, it replaces that copy with the latest, though Quipu also updates itself. A release can be
+downloaded from its page as well, but macOS refuses a copy that a browser downloaded until it is
+allowed in System Settings: [apps/macos/README.md](apps/macos/README.md#releases-and-updates) says how.
+
+`quipu` reads and changes the same tasks from Terminal, many at a time (`quipu help` shows how), and
+`quipu skill install` lets Claude Code manage them through it: see [apps/cli](apps/cli/README.md).
 
 ## Repository
 
 ```
 apps/macos            Native macOS app
+apps/cli              The quipu command, and its Claude Code skill
 packages/core-swift   Logic shared by Swift apps: no UI, unit tested
 docs/                 How the original's behaviour was worked out
 mise.toml             Tools and every task

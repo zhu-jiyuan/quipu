@@ -16,6 +16,20 @@ public struct DateParser {
     private var today: Day { Day(now, calendar: calendar) }
 
     public func parse(_ input: String, removeRecognizedText: Bool = true, ignoring: [String] = []) -> TaskDraft {
+        var (result, cleaned) = read(input, ignoring: ignoring)
+        if cleaned.isEmpty {
+            return TaskDraft(title: input.trimmed)
+        }
+        result.title = removeRecognizedText ? cleaned : input.trimmed
+        return result
+    }
+
+    public func when(_ phrase: String) -> TaskDraft? {
+        let (result, cleaned) = read(phrase, ignoring: [])
+        return cleaned.isEmpty && (result.dueDay != nil || result.reminderAt != nil) ? result : nil
+    }
+
+    private func read(_ input: String, ignoring: [String]) -> (draft: TaskDraft, rest: String) {
         var text = " " + Self.mask(input, ignoring) + " "
         var spans: [TaskDraft.Span] = []
         var result = TaskDraft(title: input)
@@ -42,13 +56,8 @@ public struct DateParser {
         for span in spans {
             Self.blank(NSRange(location: span.range.location + 1, length: span.range.length), in: &remainder)
         }
-        let cleaned = Self.clean(remainder)
-        if cleaned.isEmpty {
-            return TaskDraft(title: input.trimmed)
-        }
-        result.title = removeRecognizedText ? cleaned : input.trimmed
         result.spans = spans.sorted { $0.range.location < $1.range.location }
-        return result
+        return (result, Self.clean(remainder))
     }
 
     private func takeCategories(_ text: inout String, _ spans: inout [TaskDraft.Span]) -> [String] {
@@ -83,6 +92,9 @@ public struct DateParser {
     private func takeDay(_ text: inout String, _ spans: inout [TaskDraft.Span]) -> Day? {
         let inDays = { (count: Int) in self.today.adding(days: count, calendar: self.calendar) }
         let found: Day? = Self.take([
+            (Self.leadIn + #"(?<![\d-])(\d{4})-(\d{1,2})-(\d{1,2})(?![\d-])(?:T(?=\d))?"#, { g in
+                self.exactDay(year: g[1].int, month: g[2].int, day: g[3].int)
+            }),
             (Self.leadIn + #"\bnext\s+(\#(Self.weekdays))\b"#, { g in Self.englishWeekday(g[1]).map(self.weekdayNextWeek) }),
             (#"下(?:周|星期|礼拜)([一二三四五六日天])"#, { g in Self.chineseWeekday(g[1]).map(self.weekdayNextWeek) }),
             (#"(?i)\bnext\s+weekend\b|下(?:周|星期|礼拜)末"#, { _ in self.weekdayNextWeek(7) }),
@@ -119,6 +131,14 @@ public struct DateParser {
         if !Self.matches(#"(?i)\btonight\b|今晚"#, in: text).isEmpty { return today }
         if !Self.matches(#"明晚"#, in: text).isEmpty { return inDays(1) }
         return nil
+    }
+
+    private func exactDay(year: Int?, month: Int?, day: Int?) -> Day? {
+        guard let year, let month, let day, let date = calendar.date(from: DateComponents(year: year, month: month, day: day)) else {
+            return nil
+        }
+        let found = Day(date, calendar: calendar)
+        return found == Day(year: year, month: month, day: day) ? found : nil
     }
 
     private func upcomingWeekday(_ weekday: Int) -> Day {

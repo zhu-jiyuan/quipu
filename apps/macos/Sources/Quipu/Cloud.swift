@@ -4,12 +4,6 @@ import TodoCore
 
 @Observable
 final class Cloud {
-    struct Account: Codable, Equatable {
-        var login: String
-        var space: ID
-        var token: String
-    }
-
     struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
@@ -47,7 +41,7 @@ final class Cloud {
         self.transport = transport
         self.browse = browse
         self.show = show
-        if let account = (try? Data(contentsOf: file)).flatMap({ try? JSONDecoder().decode(Account.self, from: $0) }) {
+        if let account = Account(file: file) {
             start(account)
         }
         Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.syncIfDue() }
@@ -63,7 +57,7 @@ final class Cloud {
         signingIn = Task { @MainActor in
             do {
                 let account = try await exchange(try await GitHubSignIn(server: server, browse: browse).grant())
-                try save(account)
+                guard account.write(to: file) else { throw Failure(message: L("The session could not be saved on this Mac.")) }
                 start(account)
             } catch is CancellationError {
             } catch {
@@ -111,13 +105,6 @@ final class Cloud {
         case 200: return try JSONDecoder().decode(Account.self, from: data)
         case 403: throw Failure(message: L("This GitHub account has not been invited."))
         case let status: throw Failure(message: L("Signing in failed: the server answered with HTTP %d.", status))
-        }
-    }
-
-    private func save(_ account: Account) throws {
-        let contents = try JSONEncoder().encode(account)
-        guard FileManager.default.createFile(atPath: file.path, contents: contents, attributes: [.posixPermissions: 0o600]) else {
-            throw Failure(message: L("The session could not be saved on this Mac."))
         }
     }
 

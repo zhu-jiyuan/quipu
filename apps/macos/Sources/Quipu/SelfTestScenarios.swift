@@ -723,7 +723,7 @@ extension SelfTest {
 
     func persistence() async {
         let path = model.dataDirectory.appendingPathComponent("todo.sqlite").path
-        let onDisk = try? Database(path: path).load()
+        let onDisk = try? Database(path: path).load().state
         check("database on disk matches memory", onDisk == store.state)
     }
 
@@ -895,10 +895,28 @@ extension SelfTest {
         FakeGitHub.makeBundle(version: "1.0.0", at: installed)
     }
 
+    func commandLine() async {
+        let path = model.dataDirectory.appendingPathComponent("todo.sqlite").path
+        guard let other = try? TodoStore(database: Database(path: path)),
+              let id = other.addTask(title: "Added from the command line", to: .myDay)
+        else { return check("another program opens the same data and adds a task", false) }
+        await ui.pause(1.6)
+        check("a task another program adds shows in the window without a restart", ui.exists("task-title-Added from the command line"))
+
+        store.toggleImportant([id])
+        other.setTitle("Renamed from the command line", task: id)
+        await ui.pause(1.6)
+        let both = store.state.tasks[id]
+        check("a change made on data that changed meanwhile keeps the other change too",
+              both?.title == "Renamed from the command line" && both?.isImportant == true && other.state.tasks[id] == both)
+        check("and the window shows it", ui.exists("task-title-Renamed from the command line"))
+        await ui.snapshot("18-command-line")
+    }
+
     func account() async {
         guard let cloud = model.cloud else { return check("a self-test build has an account to sign in to", false) }
         let fake = FakeCloud.shared
-        let session = model.dataDirectory.appendingPathComponent("account.json")
+        let session = Account.file(in: model.dataDirectory)
         await ui.menuKey(",")
         await ui.pause(0.8)
         guard let settings = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.contains("Settings") == true }) else {

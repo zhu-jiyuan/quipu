@@ -46,9 +46,7 @@ struct QuipuApp: App {
     private static func makeModel() -> AppModel {
         let directory = dataDirectory()
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let database = try Database(path: directory.appendingPathComponent("todo.sqlite").path)
-            let store = try TodoStore(database: database, settingsFile: directory.appendingPathComponent("settings.json"))
+            let store = try TodoStore(directory: directory)
             if CommandLine.arguments.contains("--seed-demo"), store.state.tasks.isEmpty {
                 DemoData.seed(store)
             }
@@ -78,7 +76,7 @@ struct QuipuApp: App {
         #endif
         guard let server = Cloud.configuredServer else { return nil }
         return Cloud(
-            server: server, store: store, file: dataDirectory.appendingPathComponent("account.json"),
+            server: server, store: store, file: Account.file(in: dataDirectory),
             transport: { try await URLSession.shared.data(for: $0) }, browse: { NSWorkspace.shared.open($0) },
             show: { stage.show(nil) }
         )
@@ -86,8 +84,7 @@ struct QuipuApp: App {
 
     private static func dataDirectory() -> URL {
         if let path = CommandLine.argument(after: "--data-dir") { return URL(fileURLWithPath: path, isDirectory: true) }
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return support.appendingPathComponent("Quipu", isDirectory: true)
+        return TodoStore.standardDirectory
     }
 
     var body: some Scene {

@@ -21,6 +21,10 @@ jobs:
         working-directory: packages/core-swift
         run: swift test
 
+      - name: Test the command line
+        working-directory: apps/cli
+        run: swift test
+
       - name: Build the app
         env:
           QUIPU_SYNC_SERVER: ${{ vars.QUIPU_SYNC_SERVER }}

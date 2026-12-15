@@ -38,11 +38,23 @@ public final class TodoStore {
         self.settings = settingsFile.flatMap { try? AppSettings(json: Data(contentsOf: $0)) } ?? AppSettings()
         self.now = now
         self.calendar = calendar
-        self.state = try database?.load() ?? TodoState()
+        self.state = try database?.load().state ?? TodoState()
         if state.inbox == nil {
             let inbox = TaskList(title: "Tasks", position: 0, isInbox: true, sticker: Sticker(.square, .blue), createdAt: now())
-            mutate(recordUndo: false) { $0.lists[inbox.id] = inbox }
+            mutate(recordUndo: false) { if $0.inbox == nil { $0.lists[inbox.id] = inbox } }
         }
+    }
+
+    public static var standardDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Quipu", isDirectory: true)
+    }
+
+    public convenience init(directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try self.init(
+            database: Database(path: directory.appendingPathComponent("todo.sqlite").path),
+            settingsFile: directory.appendingPathComponent("settings.json")
+        )
     }
 
     public var today: Day { Day(now(), calendar: calendar) }
@@ -52,68 +64,109 @@ public final class TodoStore {
     }
 
     public func mutate(recordUndo: Bool = true, coalesce: String? = nil, _ body: (inout TodoState) -> Void) {
-        var next = state
-        body(&next)
-        let previous = state
-        guard next != previous, change(to: next) else { return }
-        if recordUndo {
-            if coalesce == nil || coalesce != lastCoalesceKey {
-                undoStack.append(previous)
-                if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
-            }
-            redoStack.removeAll()
-            lastCoalesceKey = coalesce
+        let previous = write {
+            var next = state
+            body(&next)
+            return next == state ? nil : (next, recorded(to: next))
         }
+        guard let previous, recordUndo else { return }
+        if coalesce == nil || coalesce != lastCoalesceKey {
+            undoStack.append(previous)
+            if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
+        }
+        redoStack.removeAll()
+        lastCoalesceKey = coalesce
     }
 
-    public func undo() { travel(from: &undoStack, to: &redoStack) }
-
-    public func redo() { travel(from: &redoStack, to: &undoStack) }
-
-    private func travel(from: inout [TodoState], to: inout [TodoState]) {
-        let previous = state
-        guard let target = from.last, change(to: target) else { return }
-        from.removeLast()
-        to.append(previous)
+    public func undo() {
+        guard let previous = write({ undoStack.last.map { ($0, recorded(to: $0)) } }) else { return }
+        undoStack.removeLast()
+        redoStack.append(previous)
         lastCoalesceKey = nil
     }
 
-    private func change(to next: TodoState) -> Bool {
-        var book = ledger
-        book?.record(from: state, to: next)
-        return commit(next, book)
+    public func redo() {
+        guard let previous = write({ redoStack.last.map { ($0, recorded(to: $0)) } }) else { return }
+        redoStack.removeLast()
+        undoStack.append(previous)
+        lastCoalesceKey = nil
     }
 
-    private func commit(_ next: TodoState, _ book: SyncLedger?) -> Bool {
+    private func recorded(to next: TodoState) -> SyncLedger? {
+        var book = ledger
+        book?.record(from: state, to: next)
+        return book
+    }
+
+    // Another program on this Mac (the quipu command) may have written since this store last read: the
+    // change is then made on what is there now, so neither program's change is lost.
+    private func write(_ make: () -> (state: TodoState, ledger: SyncLedger?)?) -> TodoState? {
+        var planned: (state: TodoState, ledger: SyncLedger?)?
+        var base = state
         do {
-            try database?.apply(from: state, to: next, ledger: (ledger, book))
+            if let database {
+                try database.write { latest in
+                    if let latest { adopt(latest) }
+                    base = state
+                    planned = make()
+                    return planned.map { (base, $0.state, (ledger, $0.ledger)) }
+                }
+            } else {
+                planned = make()
+            }
         } catch {
             lastError = String(describing: error)
-            return false
+            return nil
         }
-        if next != state { state = next }
-        ledger = book
-        return true
+        guard let planned else { return nil }
+        if planned.state != state { state = planned.state }
+        ledger = planned.ledger
+        return base
+    }
+
+    public func refreshIfChangedElsewhere() {
+        guard let database, database.isChangedElsewhere else { return }
+        do {
+            adopt(try database.load())
+        } catch {
+            lastError = String(describing: error)
+        }
+    }
+
+    private func adopt(_ saved: Database.Snapshot, linking: Bool = false) {
+        if saved.state != state { state = saved.state }
+        if ledger != nil || linking { ledger = saved.ledger }
+        forgetUndo()
     }
 
     public func link(inbox id: ID) {
-        if ledger == nil { ledger = (try? database?.loadLedger()) ?? SyncLedger() }
-        guard let inbox = state.inbox, inbox.id != id else { return }
-        var next = state
-        var moved = inbox
-        moved.id = id
-        next.lists[inbox.id] = nil
-        next.lists[id] = moved
-        for task in state.tasks(inList: inbox.id) { next.tasks[task.id]?.listID = id }
-        if commit(next, SyncLedger()) {
-            forgetUndo()
-        } else {
+        if ledger == nil {
+            do {
+                if let database { adopt(try database.load(), linking: true) } else { ledger = SyncLedger() }
+            } catch {
+                lastError = String(describing: error)
+                return
+            }
+        }
+        let moved = write {
+            guard let inbox = state.inbox, inbox.id != id else { return nil }
+            var next = state
+            var relabelled = inbox
+            relabelled.id = id
+            next.lists[inbox.id] = nil
+            next.lists[id] = relabelled
+            for task in state.tasks(inList: inbox.id) { next.tasks[task.id]?.listID = id }
+            return (next, SyncLedger())
+        }
+        if state.inbox?.id != id {
             ledger = nil
+        } else if moved != nil {
+            forgetUndo()
         }
     }
 
     public func unlink() {
-        _ = commit(state, nil)
+        _ = write { (state, nil) }
     }
 
     public func syncRequest() -> SyncRequest? {
@@ -121,11 +174,15 @@ public final class TodoStore {
     }
 
     public func merge(_ answer: SyncAnswer, to request: SyncRequest) {
-        guard var book = ledger else { return }
-        var next = state
-        book.merge(answer, to: request, into: &next)
-        let changed = next != state
-        if commit(next, book), changed { forgetUndo() }
+        var changed = false
+        let merged = write {
+            guard var book = ledger else { return nil }
+            var next = state
+            book.merge(answer, to: request, into: &next)
+            changed = next != state
+            return (next, book)
+        }
+        if merged != nil, changed { forgetUndo() }
     }
 
     private func forgetUndo() {

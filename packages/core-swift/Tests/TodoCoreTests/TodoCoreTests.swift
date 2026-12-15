@@ -139,6 +139,27 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(parse("月底前交报告").title == "交报告")
         #expect(parse("下周三之前把报告交给老王").title == "把报告交给老王")
     }
+
+    @Test func isoDatesAndTimes() {
+        let day = parse("Pay rent 2026-11-20")
+        #expect(day.title == "Pay rent")
+        #expect(day.dueDay == november(20))
+        let time = parse("Call 2026-11-20T09:30")
+        #expect(time.title == "Call")
+        #expect(time.reminderAt == utc.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 9, minute: 30)))
+        #expect(parse("Release 2.0.1-1 build").dueDay == nil)
+        #expect(parse("Due 2026-02-30").dueDay == nil)
+    }
+
+    @Test func aPhraseOnItsOwnIsReadOnlyWhenAllOfItIsADate() {
+        let parser = DateParser(now: monday, calendar: utc)
+        #expect(parser.when("tomorrow")?.dueDay == november(3))
+        #expect(parser.when("周五下午3点")?.reminderAt == utc.date(from: DateComponents(year: 2026, month: 11, day: 6, hour: 15)))
+        #expect(parser.when("2026-11-20 15:00")?.reminderAt == utc.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 15)))
+        #expect(parser.when("next friday please") == nil)
+        #expect(parser.when("soon") == nil)
+        #expect(parse("tomorrow").title == "tomorrow")
+    }
 }
 
 @Suite struct TaskDraftTests {
@@ -913,9 +934,9 @@ private func parse(_ text: String) -> TaskDraft {
         let reopened = try makeStore(try Database(path: path))
         #expect(reopened.state == expected)
         reopened.deleteKeptRecap(kept)
-        #expect(try Database(path: path).load().keptRecaps.count == 1)
+        #expect(try Database(path: path).load().state.keptRecaps.count == 1)
         reopened.undo()
-        #expect(try Database(path: path).load().keptRecaps[kept]?.content == #"{"title":"清单收割机"}"#)
+        #expect(try Database(path: path).load().state.keptRecaps[kept]?.content == #"{"title":"清单收割机"}"#)
     }
 
     @Test func updatingAParentKeepsItsChildren() throws {
@@ -940,9 +961,9 @@ private func parse(_ text: String) -> TaskDraft {
         let id = store.addTask(title: "t", to: .list(list))!
         store.addStep(title: "s", task: id)
         store.deleteList(list)
-        #expect(try Database(path: path).load().tasks.isEmpty)
+        #expect(try Database(path: path).load().state.tasks.isEmpty)
         store.undo()
-        let loaded = try Database(path: path).load()
+        let loaded = try Database(path: path).load().state
         #expect(loaded.tasks[id] != nil)
         #expect(loaded.steps.count == 1)
     }
@@ -961,7 +982,7 @@ private func parse(_ text: String) -> TaskDraft {
             """, nil, nil, nil)
         sqlite3_close(handle)
 
-        let state = try Database(path: path).load()
+        let state = try Database(path: path).load().state
         #expect(state.lists["inbox"]?.sticker == Sticker(.square, .blue))
         #expect(state.lists["work"]?.sticker == Sticker(.circle, .blue))
         #expect(state.tasks["t"]?.title == "Keep me")

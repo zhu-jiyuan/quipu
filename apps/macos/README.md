@@ -177,7 +177,9 @@ curl -fsSL https://raw.githubusercontent.com/zhu-jiyuan/quipu/main/apps/macos/sc
 ```
 
 `scripts/install.sh` checks for Apple silicon and macOS 14, takes the zip of the latest release, puts
-Quipu in Applications in place of a copy already there (stopping it if it is running) and opens it.
+Quipu in Applications in place of a copy already there (stopping it if it is running), links the
+`quipu` command inside it (`Contents/Helpers/quipu`, see [`apps/cli`](../cli)) into `~/.local/bin`,
+refreshes the Claude Code skill if it is installed, and opens Quipu.
 
 A released build looks for a newer release on GitHub when Quipu › Check for Updates… is chosen, and on
 its own once a day, which Settings › General › Updates can turn off. It asks GitHub's API for the

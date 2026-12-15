@@ -40,6 +40,13 @@ private struct OnScreen: ViewModifier {
                 TestRegistry.entries[id]?.value = value
             }
             .onChange(of: value) { _, new in TestRegistry.entries[id]?.value = new }
+            .onChange(of: id) { old, new in
+                let moved = TestRegistry.entries[old]
+                if let shown = moved?.shown { TestRegistry.entries[old]?.shown = max(0, shown - 1) }
+                TestRegistry.entries[new, default: .init()].shown += 1
+                TestRegistry.entries[new]?.value = value
+                TestRegistry.entries[new]?.frame = moved?.frame ?? .zero
+            }
             .onDisappear {
                 if let shown = TestRegistry.entries[id]?.shown { TestRegistry.entries[id]?.shown = max(0, shown - 1) }
             }

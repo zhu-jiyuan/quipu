@@ -24,12 +24,14 @@ outside mise may fail for that reason.
 
 | Command | Purpose |
 | --- | --- |
-| `mise run test` / `mise run core:test` | Unit tests (`swift test` in `packages/core-swift`) |
+| `mise run test` | Every unit test suite: `core:test` and `cli:test` |
+| `mise run core:test` / `mise run cli:test` | The core's tests (`packages/core-swift`) / the command line's (`apps/cli`) |
 | `cd packages/core-swift && swift test --filter StoreTests` | One suite; `--filter 'StoreTests/<name>'` for one test |
 | `mise run macos:build` | Release build to `apps/macos/build/Quipu.app` (`scripts/build-app.sh`); with `QUIPU_VERSION` and `QUIPU_REPOSITORY` (`owner/name`) set, a build that updates itself from that repository's releases; with `QUIPU_SYNC_SERVER` (a URL), one that can sign in to that sync server |
 | `mise run macos:run` / `macos:demo` | Build and open; `demo` uses seeded data in `build/demo-data` |
 | `mise run macos:dev` | Debug build in the foreground on `build/demo-data`; `OPENAI_API_KEY` and `QUIPU_SYNC_SERVER` come from the ignored `mise.local.toml` |
 | `mise run macos:self-test [SCENARIO...] [app args]` | End-to-end test in a debug build, all scenarios or the named ones (`recap list-drag`); screenshots in `build/self-test`, exit code = failure count. Its windows are not seen and it takes no focus |
+| `swift run --package-path apps/cli quipu --data-dir apps/macos/build/demo-data tasks` | Try the command line on the demo data |
 | `mise run clean` | Remove build caches and test output |
 | Push a tag such as `v1.2.0` | `.github/workflows/release.yml` tests the core, builds with the tag's version and the repository, and publishes a GitHub Release with `Quipu-1.2.0.dmg` (to install from) and `Quipu-1.2.0.zip` (what the updater takes) |
 
@@ -43,6 +45,7 @@ App flags: `--data-dir PATH` (keep away from real data in `~/Library/Application
 ```
 packages/core-swift (TodoCore)   pure logic, no UI, unit tested
 apps/macos (Quipu)               SwiftUI + AppKit, depends on TodoCore via local SPM path
+apps/cli (quipu)                 the command line and its Claude Code skill, on TodoCore; inside Quipu.app
 ```
 
 **Document model.** `TodoState` (Models.swift) is one value-type struct holding every group, list, task,
@@ -52,13 +55,18 @@ value (not a `Date`); My Day membership is `task.committedDay == today`, so My D
 **Single mutation path.** `TodoStore` is the `@Observable` source of truth. Every change must go through
 `mutate { state in ... }`, which:
 1. copies state, applies the closure, and no-ops if nothing changed;
-2. calls `Database.apply(from:to:ledger:)`, which diffs old vs new and upserts/deletes only changed rows
-   in one SQLite transaction, along with what the change owes the server if the store is linked to an
-   account (Sync, below); on failure it sets `lastError` and keeps the old state;
+2. calls `Database.write`, which takes SQLite's write lock and plans the change inside it: if another
+   program on the Mac (the `quipu` command) committed since this store last read, the store first adopts
+   what is there now, emptying undo as for a change from another Mac, and the closure runs on that. It
+   then diffs old vs new and upserts/deletes only changed rows in that one transaction, along with what
+   the change owes the server if the store is linked to an account (Sync, below); on failure it sets
+   `lastError` and keeps the old state;
 3. pushes the previous state onto the undo stack (snapshot undo, limit 100; `coalesce:` key merges
    consecutive edits such as typing a note).
 
 So undo/redo and persistence come for free; never write to the database or `state` any other way.
+SQLite's `data_version` tells a connection that another one committed; the app also looks every second
+(`refreshIfChangedElsewhere`, from `AppModel`), so another program's change shows without a restart.
 Store methods also encode container semantics (e.g. `addTask` in Important stars, in Planned dues today,
 smart lists file into the inbox) and what a drop means (`put(_:into:)`, `moveList`, `stackList`), so the
 app only says what was dropped where.
@@ -141,6 +149,16 @@ code for a session) and syncs within two seconds of a change, when the app comes
 `build-app.sh` from `QUIPU_SYNC_SERVER`, or that variable in the environment of a debug build. Its
 transport and browser are injected in `QuipuApp`; the self-test gives it a `FakeCloud` (SelfTest.swift).
 
+**Command line.** `apps/cli` is `quipu`, for changing many tasks at once and for Claude Code. It
+opens the data folder as the app does (`TodoStore(directory:)`) and, when `account.json` is there, links
+the store, so what it changes is recorded for sync and the app sends it; it never talks to the server
+itself. Every change is a store method, so a command means what the matching action in the app means.
+`Quipu` (Quipu.swift) runs one invocation, `Session` the commands, `Arguments` the options (each command
+says which it takes), `Printer` the text and `--json` output; `Skill` is the SKILL.md that `quipu skill
+install` writes to `~/.claude/skills/quipu`. A new command or option goes in `Quipu.usage` and
+`Skill.text` too. `build-app.sh` puts the binary in `Quipu.app/Contents/Helpers/quipu`; the installer
+links it in `~/.local/bin` and refreshes an installed skill.
+
 **Look.** Theme files (Ghostty syntax) are parsed in `ThemeFile.swift` (core, tested). In the app,
 `ThemeStore` loads `config` and `themes/` from the data directory, polls them every second, and
 publishes a `Journal` value. Views read it as `@Environment(\.journal)`. Use its colours and fonts and
@@ -199,6 +217,7 @@ inside while the app is not active.
 A run tests what the current change touches, and nothing else:
 
 - Core logic: `mise run core:test`.
+- The command line: `mise run cli:test`.
 - A UI change: the scenarios for the behaviour that changed (`mise run macos:self-test list-drag`), not
   the ones for whatever sits near it in the same file or view. If a scenario also checks other things,
   split it.

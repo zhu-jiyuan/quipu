@@ -63,6 +63,9 @@ final class AppModel {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.refreshDay()
         }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.store.refreshIfChangedElsewhere()
+        }
         attachments.removeOrphans()
     }
 

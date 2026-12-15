@@ -28,5 +28,19 @@ ditto -x -k "$work/Quipu.zip" "$work"
 pkill -f "^$app/Contents/MacOS/Quipu" || true
 rm -rf "$app"
 ditto "$work/Quipu.app" "$app"
-echo "Installed $(basename "$zip" .zip) in Applications."
+
+mkdir -p "$HOME/.local/bin"
+ln -sf "$app/Contents/Helpers/quipu" "$HOME/.local/bin/quipu"
+if [ -f "$HOME/.claude/skills/quipu/SKILL.md" ]; then
+    "$app/Contents/Helpers/quipu" skill install >/dev/null
+fi
+
+echo "Installed $(basename "$zip" .zip) in Applications, and the quipu command in ~/.local/bin."
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) echo "Add ~/.local/bin to PATH to run quipu by name." ;;
+esac
+if [ ! -f "$HOME/.claude/skills/quipu/SKILL.md" ]; then
+    echo "To let Claude Code manage your tasks with it: quipu skill install"
+fi
 open "$app"

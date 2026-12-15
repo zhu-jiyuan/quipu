@@ -10,11 +10,14 @@ fi
 
 swift build -c release --product Quipu
 binary="$(swift build -c release --show-bin-path)/Quipu"
+swift build -c release --package-path ../cli --product quipu
+command="$(swift build -c release --package-path ../cli --show-bin-path)/quipu"
 
 app="build/Quipu.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Helpers"
 cp "$binary" "$app/Contents/MacOS/Quipu"
+cp "$command" "$app/Contents/Helpers/quipu"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 if [ -n "$version" ]; then
     plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Info.plist"
@@ -33,6 +36,7 @@ iconset="$workdir/AppIcon.iconset"
 swift scripts/make-icon.swift "$iconset"
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 
+codesign --force --sign - "$app/Contents/Helpers/quipu"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 echo "Built $app"

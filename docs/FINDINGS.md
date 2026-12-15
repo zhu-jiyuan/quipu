@@ -51,7 +51,8 @@ Judgement calls, where the metadata names a feature but not its exact rule:
   "周末"/"weekend" is the coming Saturday (today at a weekend); "月底"/"end of month" is the last day;
   "下个月"/"next month" is the 1st. A before-word ("前", "之前") goes with the date it follows.
   An evening word alone ("tonight", "今晚", "明晚") is 20:00; a clock time that cannot be ("3:75pm")
-  is left in the title and the rest is still read.
+  is left in the title and the rest is still read. "2026-12-25" is that day and "2026-12-25 15:00"
+  (also with a T) that time; a date that does not exist stays in the title.
 - Several tasks arriving at once (drafts added, a selection added to My Day, moved or dropped on a
   list) keep the order they had, whether new tasks go on top or at the bottom.
 - Ticking a task from its row waits 0.6 s before it moves to Completed; a second click in that time
@@ -74,6 +75,16 @@ Deliberate departures:
   until a key is entered, and runs only
   when asked: ⌘↩, a suggestion or a typed change, each sending the text and the drafts as they are.
   Settings also asks OpenAI which models the key can use, sending only the key.
+- A command line, `quipu`, which the original does not have, for changing many tasks at once and for
+  Claude Code, whose skill it installs. It works on the same data on the Mac with the same rules, so a
+  command does what the matching action in the app does: completing a repeating task makes its next
+  one, adding with no list files into the inbox. Its views list open tasks, and done ones only in their
+  own view. A batch is checked first and changes nothing if one id names no task; an id can be cut to
+  its first characters, at least 4, when no other task starts the same way. Dates in its options are
+  read by the add field's rules, but only a whole phrase counts: "next friday please" is refused, not
+  half read. Its changes show in the open app within a second. One made while the app was changing
+  the same data is made on top of the app's change, so neither is lost, and it empties undo in the
+  app, as a change from another Mac does. Signed in, the app sends its changes on.
 - Making lists and groups: the next list's sticker, with a plus on it, after the lists makes a
   list, and its shape and colour can be picked while naming it; new lists take shapes and colours in
   turn. A list dropped onto the middle of another makes a group of the two (onto a list in a group, it
