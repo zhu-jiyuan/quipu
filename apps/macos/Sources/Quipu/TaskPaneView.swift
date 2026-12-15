@@ -75,6 +75,7 @@ struct TaskPaneView: View {
                 .scrollContentBackground(.hidden)
                 .environment(\.defaultMinListRowHeight, 10)
                 .background(HidesListSelectionHighlight())
+                .background(TableMarquee(color: NSColor(journal.inkBlue)))
                 .onDeleteCommand { model.deleteTasks() }
                 .testID("task-list")
                 .contextMenu(forSelectionType: ID.self) { ids in

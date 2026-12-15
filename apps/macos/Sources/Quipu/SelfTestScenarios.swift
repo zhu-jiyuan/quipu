@@ -654,6 +654,28 @@ extension SelfTest {
         await ui.pressEscape()
         check("Escape lets them go", model.picked.isEmpty)
 
+        guard let workRow = ui.frame(of: "sidebar-list-Work"), let homeRow = ui.frame(of: "sidebar-list-Home"),
+              let header = ui.frame(of: "group-Projects"), let launchRow = ui.frame(of: "sidebar-list-Launch plan"),
+              let bar = ui.frame(of: "new-list")
+        else { return check("the rows are on screen", false) }
+        func at(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x, y: ui.window.frame.height - y) }
+        let margin = workRow.minX - 6
+        let order = store.state.sidebarItems
+        await ui.marquee(from: at(margin, workRow.minY + 4), to: at(workRow.minX + 40, homeRow.maxY - 4))
+        check("a frame dragged from the blank margin picks the lists it touches, no key held", model.picked == [.list(work), .list(home)])
+        check("and moves nothing", store.state.sidebarItems == order)
+        await ui.snapshot("19c-marquee")
+        await ui.click(at: at(bar.midX, bar.minY - 20))
+        check("a click on blank space lets them go", model.picked.isEmpty)
+        await ui.marquee(from: at(margin, homeRow.midY), to: at(homeRow.minX + 40, launchRow.midY))
+        check("a frame over lists and a group picks only the lists", model.picked == [.list(home), .list(launch)])
+        await ui.marquee(from: at(margin, header.minY + 6), to: at(header.minX + 40, header.maxY - 6))
+        check("a frame over a group alone picks the group", model.picked == [.group(projects)])
+        await ui.marquee(from: at(margin, workRow.midY), to: at(workRow.minX + 40, workRow.midY + 2))
+        await ui.marquee(from: at(margin, launchRow.midY), to: at(launchRow.minX + 40, launchRow.midY + 2), with: .command)
+        check("⌘ adds what a frame touches to what is picked", model.picked == [.list(work), .list(launch)])
+        await ui.pressEscape()
+
         await ui.click("sidebar-list-Work")
         await ui.click("sidebar-list-Home", with: .command)
         let menu = ui.contextMenu("sidebar-list-Home")
@@ -708,6 +730,27 @@ extension SelfTest {
         await ui.pause(0.4)
         check("ungrouping several leaves each one's lists where it was",
               store.state.groups.isEmpty && Array(store.state.sidebarItems.suffix(3)) == [.list(launch), .list(work), .list(home)])
+    }
+
+    func pickingTasks() async {
+        guard let work = list(titled: "Work")?.id else { return check("the seeded Work list is there", false) }
+        model.open(.list(work))
+        await ui.pause(0.5)
+        let ids = ["Finish the quarterly report", "Team standup", "Review the design doc", "Send the invoice"].compactMap { task(titled: $0)?.id }
+        guard ids.count == 4, let second = ui.frame(of: "task-title-Team standup"), let last = ui.frame(of: "task-title-Send the invoice") else {
+            return check("Work's tasks are on screen", false)
+        }
+        func at(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: x, y: ui.window.frame.height - y) }
+        let blank = at(last.midX, last.maxY + 60)
+        let order = store.state.tasks(inList: work).map(\.id)
+        await ui.marquee(from: blank, to: at(last.midX + 40, second.midY))
+        check("a frame dragged from the blank space under the tasks picks the tasks it touches", model.selectedTasks == Set(ids[1...]))
+        check("and moves none of them", store.state.tasks(inList: work).map(\.id) == order)
+        await ui.click(at: blank)
+        check("a click on blank space lets them go", model.selectedTasks.isEmpty)
+        await ui.click("task-title-Finish the quarterly report")
+        await ui.marquee(from: blank, to: at(last.midX + 40, last.midY), with: .command)
+        check("⌘ adds what a frame touches", model.selectedTasks == [ids[0], ids[3]])
     }
 
     func taskDrop() async {
@@ -858,6 +901,13 @@ extension SelfTest {
         await ui.click("sidebar-list-Home", with: .command)
         check("⌘-click picks tiles as it picks rows", ui.text("sidebar-list-Work") == "picked" && ui.text("sidebar-list-Home") == "picked")
         await ui.pressEscape()
+        if let work = ui.frame(of: "sidebar-list-Work"), let home = ui.frame(of: "sidebar-list-Home") {
+            let height = ui.window.frame.height
+            await ui.marquee(from: NSPoint(x: work.minX - 6, y: height - (work.minY + 6)), to: NSPoint(x: home.midX, y: height - (home.minY + 20)))
+            check("a frame dragged from beside the tiles picks the tiles it touches",
+                  ui.text("sidebar-list-Work") == "picked" && ui.text("sidebar-list-Home") == "picked")
+            await ui.pressEscape()
+        }
 
         await ui.click("new-list")
         await ui.pause(0.4)

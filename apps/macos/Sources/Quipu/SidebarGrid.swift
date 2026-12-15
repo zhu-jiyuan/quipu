@@ -166,6 +166,7 @@ private struct Tile<Icon: View, Actions: View>: View {
         .onDrop(of: [.plainText], delegate: SidebarDropDelegate(model: model, key: spot.key, length: width, across: true, answer: spot.drop))
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
         .testID(spot.testID, value: spot.isPicked ? "picked" : nil)
+        .pickFrame(spot.item)
     }
 }
 
@@ -177,12 +178,13 @@ private struct SlotBackground: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        if isCurrent {
-            shape.fill(journal.card).shadow(color: .black.opacity(0.14), radius: 2.5, y: 1.5)
-        } else if isPicked {
-            PickedWash(cornerRadius: 12)
-        } else if hovering {
-            shape.fill(journal.ink.opacity(0.075))
+        ZStack {
+            if isCurrent {
+                shape.fill(journal.card).shadow(color: .black.opacity(0.14), radius: 2.5, y: 1.5)
+            } else if hovering && !isPicked {
+                shape.fill(journal.ink.opacity(0.075))
+            }
+            if isPicked { PickedWash(cornerRadius: 12) }
         }
     }
 }
@@ -214,6 +216,7 @@ private struct Pocket: View {
         shape.fill(journal.sticker(color).opacity(0.38))
             .overlay(shape.inset(by: 3.5).stroke(journal.card.opacity(0.9), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
             .dropOutline(targeted, shape)
+            .allowsHitTesting(false)
     }
 }
 

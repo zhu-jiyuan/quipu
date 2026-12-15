@@ -52,6 +52,7 @@ final class SelfTest {
             "list-drag": listDrag,
             "stack-group": stackGroup,
             "picking": pickingSeveral,
+            "task-picking": pickingTasks,
             "task-drop": taskDrop,
             "menus": rightClickMenus,
             "search": search,

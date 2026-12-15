@@ -191,10 +191,13 @@ or after it, its middle stacks a list onto it to make a group; a group header's 
 dragged before the group, the rest takes a list in. Both layouts draw `TodoState.sidebarItems` in
 order, the grid as runs of tiles with a group's pocket between them. The inbox is drawn with the smart
 lists and, like them, takes only tasks; a next sticker takes a list, and the bar at the foot a group
-too. A ⌘- or ⇧-click picks several lists, or several groups, never both (`model.picked`); a picked
+too. A ⌘- or ⇧-click picks several lists, or several groups, never both (`model.picked`); so does a
+frame dragged from blank space (`Marquee`, SidebarMarquee.swift: rows report where they are with
+`pickFrame`, and the gesture sits behind them, so a drag that starts on a row still moves it). A picked
 row's drag, menu and look card act on every picked one (`model.lists(for:)`, `model.groups(for:)`).
 In the task list, still a List, a drag modifier placed after
-`listRowBackground` hides the background.
+`listRowBackground` hides the background. A frame dragged from the blank space
+under its rows picks tasks: `TableMarquee` watches the List's own table, which has no rubber band.
 
 **Self-test.** `#if DEBUG`, in three parts: `SelfTest` picks the scenarios, runs each from the seeded
 data on My Day and counts the checks; `Driver` (SelfTestDriver.swift) works the windows with real mouse

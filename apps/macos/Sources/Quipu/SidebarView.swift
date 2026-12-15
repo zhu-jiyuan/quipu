@@ -22,6 +22,7 @@ struct SidebarView: View {
     @Bindable var model: AppModel
     @FocusState private var searchFocused: Bool
     @FocusState private var rowsFocused: Bool
+    @State private var scrollHeight: CGFloat = 0
     @Environment(\.journal) var journal
 
     var store: TodoStore { model.store }
@@ -36,7 +37,10 @@ struct SidebarView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     rows.padding(.horizontal, 14).padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, minHeight: scrollHeight, alignment: .top)
+                        .modifier(Marquee(model: model))
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }
                 .scrollIndicators(.automatic)
                 .contextMenu { blankMenu }
                 .focusable()
@@ -385,11 +389,10 @@ private struct Row<Icon: View, Actions: View>: View {
                     .padding(.leading, inGroup ? 0 : -4)
                     .padding(.trailing, -4)
                     .padding(.vertical, 1)
-            } else if spot.isPicked {
-                PickedWash()
-            } else if hovering {
+            } else if hovering && !spot.isPicked {
                 HoverWash()
             }
+            if spot.isPicked { PickedWash() }
         }
         .dropOutline(spot.isTarget, RoundedRectangle(cornerRadius: 10, style: .circular))
         .overlay(alignment: .trailing) {
@@ -410,6 +413,7 @@ private struct Row<Icon: View, Actions: View>: View {
         .onDrop(of: [.plainText], delegate: SidebarDropDelegate(model: model, key: spot.key, length: height, answer: spot.drop))
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
         .testID(spot.testID, value: spot.isPicked ? "picked" : nil)
+        .pickFrame(spot.item)
     }
 }
 
@@ -518,6 +522,7 @@ struct GroupHeader<Actions: View>: View {
             }
         })
         .testID("group-\(group.name)", value: picked ? "picked" : nil)
+        .pickFrame(.group(group.id))
         .id(SidebarItem.group(group.id))
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
         .animation(.easeOut(duration: 0.2), value: group.isExpanded)
@@ -605,6 +610,7 @@ private struct PaperStack: View {
                 .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
         }
         .dropOutline(targeted, sheet)
+        .allowsHitTesting(false)
     }
 }
 

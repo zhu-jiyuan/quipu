@@ -159,6 +159,14 @@ final class AppModel {
         pickedFrom = item
     }
 
+    func pick(_ items: [SidebarItem], adding kept: Set<SidebarItem>) {
+        let lists = items.filter { !Self.isGroup($0) }
+        let chosen = lists.isEmpty ? items : lists
+        let picks = kept.filter { item in chosen.first.map { Self.isGroup($0) == Self.isGroup(item) } ?? true }.union(chosen)
+        if picks != picked { picked = picks }
+        if let first = chosen.first { pickedFrom = first }
+    }
+
     func clearPicked() {
         picked = []
     }

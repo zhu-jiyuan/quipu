@@ -72,6 +72,28 @@ final class Driver {
         await pause()
     }
 
+    func click(at point: NSPoint) async {
+        window.becomeKey()
+        NSApp.postEvent(mouseEvent(.leftMouseUp, at: point, in: window), atStart: false)
+        NSApp.sendEvent(mouseEvent(.leftMouseDown, at: point, in: window))
+        await pause()
+    }
+
+    func marquee(from start: NSPoint, to end: NSPoint, with modifiers: NSEvent.ModifierFlags = []) async {
+        window.becomeKey()
+        let points = (1...6).map { step in
+            NSPoint(x: start.x + (end.x - start.x) * CGFloat(step) / 6, y: start.y + (end.y - start.y) * CGFloat(step) / 6)
+        }
+        let events = [mouseEvent(.leftMouseDown, at: start, in: window, with: modifiers)]
+            + points.map { mouseEvent(.leftMouseDragged, at: $0, in: window, with: modifiers) }
+            + [mouseEvent(.leftMouseUp, at: end, in: window, with: modifiers)]
+        for event in events {
+            NSApp.postEvent(event, atStart: false)
+            await pause(0.03)
+        }
+        await pause()
+    }
+
     func contextMenu(_ id: String) -> [String] {
         center(of: id, in: window).map(contextMenu(at:)) ?? []
     }
@@ -119,7 +141,7 @@ final class Driver {
         NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-            pressure: type == .leftMouseDown ? 1 : 0
+            pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0
         )!
     }
 
