@@ -159,13 +159,25 @@ it in `mise.local.toml`. The server has a repository of its own, `quipu-server`.
 
 Pushing a tag such as `v1.2.0` runs `.github/workflows/release.yml` on a GitHub-hosted Mac: it runs
 the core's tests, builds the app with version 1.2.0 and the repository's name in its Info.plist, and
-publishes a GitHub Release with generated notes and `Quipu-1.2.0.zip`. A tag is `v` and up to three
-numbers. The build is for Apple silicon only, signed ad hoc and not notarized.
+publishes a GitHub Release with generated notes, `Quipu-1.2.0.dmg` to install from and
+`Quipu-1.2.0.zip`, which the app's own updates use. A tag is `v` and up to three numbers. The build is
+for Apple silicon only (macOS 14 or later), signed ad hoc and not notarized.
 
-The first time a downloaded copy is opened, macOS refuses it, since Apple has not checked it. Unzip it,
-move Quipu to Applications and open it; when macOS says it was not opened, choose Done, then go to
-System Settings › Privacy & Security, find the note that Quipu was blocked, choose Open Anyway and
-confirm. This is needed once: updates the app installs itself are not marked as downloaded.
+Because Apple has not checked it, macOS refuses a copy that a browser downloaded the first time it is
+opened, whether it came as the disk image or the zip. Open the disk image, drag Quipu to Applications
+and open it; when macOS says it was not opened, choose Done, then go to System Settings › Privacy &
+Security, find the note that Quipu was blocked, choose Open Anyway and confirm. This is needed once:
+updates the app installs itself are not marked as downloaded.
+
+A copy fetched in Terminal is not marked as downloaded either, so this installs the latest release
+with nothing to confirm:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zhu-jiyuan/quipu/main/apps/macos/scripts/install.sh | sh
+```
+
+`scripts/install.sh` checks for Apple silicon and macOS 14, takes the zip of the latest release, puts
+Quipu in Applications in place of a copy already there (stopping it if it is running) and opens it.
 
 A released build looks for a newer release on GitHub when Quipu › Check for Updates… is chosen, and on
 its own once a day, which Settings › General › Updates can turn off. It asks GitHub's API for the
@@ -207,7 +219,7 @@ Sources/Quipu
   ThemeStore, Journal   Theme and config files, hot reload; paper and sticker views
   SelfTest*, TestID     Debug-only end-to-end test: runner, driver, scenarios; control names
 Resources/Info.plist    App bundle metadata; a release build adds its version, repository and sync server
-scripts/                Bundle building, icon drawing, self-test runner
+scripts/                Bundle building, icon drawing, self-test runner, the installer
 ```
 
 ## Keyboard

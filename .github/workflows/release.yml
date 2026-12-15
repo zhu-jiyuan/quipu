@@ -29,7 +29,14 @@ jobs:
       - name: Zip it
         run: ditto -c -k --keepParent apps/macos/build/Quipu.app "Quipu-${GITHUB_REF_NAME#v}.zip"
 
+      - name: Make the disk image
+        run: |
+          mkdir image
+          ditto apps/macos/build/Quipu.app image/Quipu.app
+          ln -s /Applications image/Applications
+          hdiutil create -volname Quipu -srcfolder image -ov -format UDZO "Quipu-${GITHUB_REF_NAME#v}.dmg"
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "Quipu-${GITHUB_REF_NAME#v}.zip" --title "Quipu ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" "Quipu-${GITHUB_REF_NAME#v}.dmg" "Quipu-${GITHUB_REF_NAME#v}.zip" --title "Quipu ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag

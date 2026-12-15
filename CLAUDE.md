@@ -31,7 +31,7 @@ outside mise may fail for that reason.
 | `mise run macos:dev` | Debug build in the foreground on `build/demo-data`; `OPENAI_API_KEY` and `QUIPU_SYNC_SERVER` come from the ignored `mise.local.toml` |
 | `mise run macos:self-test [SCENARIO...] [app args]` | End-to-end test in a debug build, all scenarios or the named ones (`recap list-drag`); screenshots in `build/self-test`, exit code = failure count. Its windows are not seen and it takes no focus |
 | `mise run clean` | Remove build caches and test output |
-| Push a tag such as `v1.2.0` | `.github/workflows/release.yml` tests the core, builds with the tag's version and the repository, and publishes a GitHub Release with `Quipu-1.2.0.zip` |
+| Push a tag such as `v1.2.0` | `.github/workflows/release.yml` tests the core, builds with the tag's version and the repository, and publishes a GitHub Release with `Quipu-1.2.0.dmg` (to install from) and `Quipu-1.2.0.zip` (what the updater takes) |
 
 Tests use Swift Testing (`@Suite`, `@Test`), not XCTest. There is no linter configured.
 

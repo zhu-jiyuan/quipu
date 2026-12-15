@@ -8,6 +8,19 @@ account; signing in with GitHub, by invitation, also keeps lists and tasks the s
 sync server, which has a repository of its own. It is an
 independent project, not affiliated with Microsoft, and contains none of Microsoft's code, images or sounds.
 
+## Install
+
+On a Mac with Apple silicon and macOS 14 or later, in Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/zhu-jiyuan/quipu/main/apps/macos/scripts/install.sh | sh
+```
+
+This puts the latest release in Applications and opens it. Run again, it replaces that copy with the
+latest, though Quipu also updates itself. A release can be downloaded from its page as well, but macOS
+refuses a copy that a browser downloaded until it is allowed in System Settings:
+[apps/macos/README.md](apps/macos/README.md#releases-and-updates) says how.
+
 ## Repository
 
 ```
