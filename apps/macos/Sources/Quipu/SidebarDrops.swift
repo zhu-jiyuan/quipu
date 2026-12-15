@@ -57,7 +57,7 @@ struct SidebarDropDelegate: DropDelegate {
         model.springOpen = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled else { return }
-            withAnimation(.snappy) { model.store.setGroupExpanded(group, true) }
+            withAnimation(.fold) { model.store.setGroupExpanded(group, true) }
         }
     }
 

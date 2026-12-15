@@ -547,9 +547,12 @@ extension SelfTest {
         check("a click anywhere on a group's row folds it", store.state.groups[group]?.isExpanded == false)
         check("a folded group counts what is left in its lists", ui.text("group-left-Hobbies") == "1")
         await ui.snapshot("06e-folded-group")
+        func nameX(_ id: String) -> CGFloat { ui.frame(of: id)?.minX ?? -99 }
+        check("a folded group's name lines up with an open one's", abs(nameX("group-name-Hobbies") - nameX("group-name-Projects")) < 1)
         await ui.click("group-Hobbies")
         await ui.pause(0.5)
         check("and another click unfolds it", store.state.groups[group]?.isExpanded == true)
+        check("a group's name lines up with the names of its lists", abs(nameX("group-name-Hobbies") - nameX("sidebar-title-Poems")) < 1)
     }
 
     func listCard() async {

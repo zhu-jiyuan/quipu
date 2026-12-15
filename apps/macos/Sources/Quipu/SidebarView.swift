@@ -316,6 +316,7 @@ private struct Row<Icon: View, Actions: View>: View {
             icon
                 .tipped(hovering)
             Text(spot.title)
+                .testID("sidebar-title-\(spot.title)")
                 .fontWeight(spot.isCurrent ? .semibold : .regular)
                 .foregroundStyle(spot.isCurrent ? journal.ink(on: tint) : journal.ink)
                 .lineLimit(1)
@@ -406,10 +407,11 @@ struct GroupHeader<Actions: View>: View {
                     }
                 }
                 .tipped(hovering)
-                .frame(width: StickerPile.width, alignment: .leading)
+                .frame(width: 22)
                 Text(group.name)
                     .font(journal.title(15))
                     .lineLimit(1)
+                    .testID("group-name-\(group.name)")
                 Spacer(minLength: 4)
                 if left > 0 {
                     Text("\(left)")
@@ -468,8 +470,12 @@ struct GroupHeader<Actions: View>: View {
     }
 
     private func toggle() {
-        withAnimation(.snappy) { store.setGroupExpanded(group.id, !group.isExpanded) }
+        withAnimation(.fold) { store.setGroupExpanded(group.id, !group.isExpanded) }
     }
+}
+
+extension Animation {
+    static let fold = Animation.snappy(duration: 0.35)
 }
 
 struct NewListRow: View {
@@ -549,18 +555,17 @@ private struct PaperStack: View {
 }
 
 private struct StickerPile: View {
-    static let width: CGFloat = 22 + 2 * 7
     let stickers: [Sticker]
     @Environment(\.journal) private var journal
 
     var body: some View {
-        ZStack(alignment: .leading) {
+        ZStack {
             ForEach(Array(stickers.enumerated()), id: \.offset) { index, sticker in
                 StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: 16, tilt: [-12, 4, 14][index % 3])
-                    .offset(x: CGFloat(index) * 7)
+                    .offset(x: (CGFloat(index) - CGFloat(stickers.count - 1) / 2) * 5)
             }
         }
-        .frame(width: Self.width, height: 24, alignment: .leading)
+        .frame(height: 24)
     }
 }
 
