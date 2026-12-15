@@ -203,9 +203,10 @@ struct StickerOutline: Shape {
 private extension Sticker.Shape {
     func symbol(_ name: String, size: CGFloat) -> some View {
         let fit: (scale: CGFloat, drop: CGFloat) = switch self {
-        case .circle, .square, .heart: (0.5, 0)
+        case .circle, .square: (0.5, 0)
+        case .heart: (0.5, -0.04)
         case .star: (0.38, 0.05)
-        case .cloud: (0.4, 0.05)
+        case .cloud: (0.4, 0.03)
         }
         return Image(systemName: name)
             .font(.system(size: size * fit.scale, weight: .bold))
@@ -499,6 +500,8 @@ private struct Stripes: Shape {
 }
 
 struct FolderShape: Shape {
+    static let bodyMidY: CGFloat = (7.5 + 19.5) / 2 / 24
+
     func path(in rect: CGRect) -> Path {
         let s = rect.width / 24
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.minX + x * s, y: rect.minY + y * s) }
@@ -535,7 +538,7 @@ struct FolderSticker: View {
                 Image(systemName: symbol)
                     .font(.system(size: size * 0.36, weight: .bold))
                     .foregroundStyle(journal.ink(on: color))
-                    .offset(y: size * 0.11)
+                    .offset(y: size * (FolderShape.bodyMidY - 0.5))
             }
         }
         .frame(width: size, height: size)
