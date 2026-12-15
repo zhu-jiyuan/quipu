@@ -3,15 +3,18 @@ import TodoCore
 
 private struct LookCard<Preview: View, Picker: View>: View {
     let title: String
-    @Binding var name: String
+    let name: Binding<String>?
     let namePrompt: String
-    @Binding var color: Sticker.Color
+    let color: Sticker.Color?
+    let tint: Sticker.Color
+    let pickColor: (Sticker.Color) -> Void
     let pickerTitle: String
     let onRevert: () -> Void
     let onDone: () -> Void
     @ViewBuilder let preview: Preview
     @ViewBuilder let picker: Picker
-    @FocusState private var focused: Bool
+    @FocusState private var fieldFocused: Bool
+    @FocusState private var cardFocused: Bool
     @Environment(\.journal) private var journal
 
     var body: some View {
@@ -19,20 +22,22 @@ private struct LookCard<Preview: View, Picker: View>: View {
             Text(title).font(journal.title(16))
             HStack(spacing: 12) {
                 preview
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(L("Name")).font(.caption).foregroundStyle(journal.muted)
-                    TextField(namePrompt, text: $name)
-                        .textFieldStyle(.plain)
-                        .font(journal.title(15))
-                        .focused($focused)
-                        .onSubmit(onDone)
-                        .padding(.bottom, 3)
-                        .overlay(alignment: .bottom) { Rectangle().fill(journal.ink).frame(height: 1.2) }
-                        .testID("look-name")
+                if let name {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("Name")).font(.caption).foregroundStyle(journal.muted)
+                        TextField(namePrompt, text: name)
+                            .textFieldStyle(.plain)
+                            .font(journal.title(15))
+                            .focused($fieldFocused)
+                            .onSubmit(onDone)
+                            .padding(.bottom, 3)
+                            .overlay(alignment: .bottom) { Rectangle().fill(journal.ink).frame(height: 1.2) }
+                            .testID("look-name")
+                    }
                 }
             }
             Text(L("Colour")).font(.caption).foregroundStyle(journal.muted)
-            ColourRow(color: $color)
+            ColourRow(chosen: color, pick: pickColor)
             Text(pickerTitle).font(.caption).foregroundStyle(journal.muted)
             picker
             HStack(spacing: 8) {
@@ -50,8 +55,8 @@ private struct LookCard<Preview: View, Picker: View>: View {
                         .fontWeight(.semibold)
                         .padding(.horizontal, 14)
                         .frame(height: 28)
-                        .foregroundStyle(journal.ink(on: color))
-                        .background(Capsule().fill(journal.sticker(color)))
+                        .foregroundStyle(journal.ink(on: tint))
+                        .background(Capsule().fill(journal.sticker(tint)))
                         .overlay(Capsule().strokeBorder(journal.stickerBorder, lineWidth: 2))
                 }
                 .buttonStyle(.plain)
@@ -60,58 +65,81 @@ private struct LookCard<Preview: View, Picker: View>: View {
         }
         .padding(14)
         .frame(width: 300)
+        .focusable(name == nil)
+        .focusEffectDisabled()
+        .focused($cardFocused)
         .onExitCommand(perform: onRevert)
-        .onAppear { DispatchQueue.main.async { focused = true } }
+        .onAppear {
+            DispatchQueue.main.async {
+                if name == nil { cardFocused = true } else { fieldFocused = true }
+            }
+        }
     }
 }
 
 struct ListLookEditor: View {
     @Bindable var model: AppModel
-    let listID: ID
-    @State private var original: TaskList?
+    let listIDs: [ID]
+    @State private var originals: [TaskList]
     @State private var name: String
     @Environment(\.journal) private var journal
 
-    init(model: AppModel, listID: ID) {
+    init(model: AppModel, listIDs: [ID]) {
         self.model = model
-        self.listID = listID
-        let list = model.store.state.lists[listID]
-        _original = State(initialValue: list)
-        _name = State(initialValue: model.made == .list(listID) ? "" : list?.title ?? "")
+        self.listIDs = listIDs
+        let lists = listIDs.compactMap { model.store.state.lists[$0] }
+        _originals = State(initialValue: lists)
+        _name = State(initialValue: model.made == .list(listIDs[0]) ? "" : lists.first?.title ?? "")
     }
 
+    private var isOne: Bool { listIDs.count == 1 }
+    private var isMade: Bool { isOne && model.made == .list(listIDs[0]) }
+
     var body: some View {
-        let store = model.store
-        let list = store.state.lists[listID]
-        let sticker = list?.sticker ?? Sticker(.circle, .blue)
+        let stickers = listIDs.compactMap { model.store.state.lists[$0]?.sticker }
+        let first = stickers.first ?? Sticker(.circle, .blue)
+        let color = Set(stickers.map(\.color)).count == 1 ? first.color : nil
+        let shape = Set(stickers.map(\.shape)).count == 1 ? first.shape : nil
         LookCard(
-            title: L("List"),
-            name: $name,
-            namePrompt: original?.title ?? "",
-            color: Binding(get: { sticker.color }, set: { store.setSticker(Sticker(sticker.shape, $0), list: listID) }),
+            title: isOne ? L("List") : L("%d lists", listIDs.count),
+            name: isOne ? $name : nil,
+            namePrompt: originals.first?.title ?? "",
+            color: color,
+            tint: first.color,
+            pickColor: { picked in restyle { Sticker($0.shape, picked) } },
             pickerTitle: L("Shape"),
             onRevert: revert,
             onDone: done
         ) {
-            StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: 40, tilt: -8)
-                .frame(width: 44, height: 44)
+            if isOne {
+                StickerView(shape: first.shape, color: journal.sticker(first.color), size: 40, tilt: -8)
+                    .frame(width: 44, height: 44)
+            } else {
+                StickerPile(stickers: Array(stickers.prefix(3)), size: 32)
+                    .frame(width: 56, height: 44)
+            }
         } picker: {
-            ShapeRow(shape: sticker.shape, color: sticker.color) { store.setSticker(Sticker($0, sticker.color), list: listID) }
+            ShapeRow(shape: shape, color: color ?? first.color) { picked in restyle { Sticker(picked, $0.color) } }
         }
-        .onChange(of: name) { store.renameList(listID, to: name.isBlank ? original?.title ?? "" : name) }
+        .onChange(of: name) {
+            if isOne, let original = originals.first { model.store.renameList(original.id, to: name.isBlank ? original.title : name) }
+        }
+    }
+
+    private func restyle(_ change: (Sticker) -> Sticker) {
+        let lists = model.store.state.lists
+        model.store.setStickers(Dictionary(uniqueKeysWithValues: listIDs.compactMap { id in lists[id].map { (id, change($0.sticker)) } }))
     }
 
     private func done() {
-        if model.made == .list(listID) { model.focusAddTask += 1 }
+        if isMade { model.focusAddTask += 1 }
         model.editing = nil
     }
 
     private func revert() {
-        if model.made == .list(listID) { return model.discardMade() }
-        if let original {
-            model.store.setSticker(original.sticker, list: listID)
-            model.store.renameList(listID, to: original.title)
-        }
+        if isMade { return model.discardMade() }
+        model.store.setStickers(Dictionary(uniqueKeysWithValues: originals.map { ($0.id, $0.sticker) }))
+        if isOne, let original = originals.first { model.store.renameList(original.id, to: original.title) }
         model.editing = nil
     }
 }
@@ -140,7 +168,9 @@ struct GroupLookEditor: View {
             title: L("Group"),
             name: $name,
             namePrompt: original?.name ?? "",
-            color: Binding(get: { color }, set: { store.setGroupLook(groupID, color: $0, icon: icon) }),
+            color: color,
+            tint: color,
+            pickColor: { store.setGroupLook(groupID, color: $0, icon: icon) },
             pickerTitle: L("Icon"),
             onRevert: revert,
             onDone: { model.editing = nil }
@@ -183,25 +213,26 @@ struct GroupLookEditor: View {
 }
 
 struct ColourRow: View {
-    @Binding var color: Sticker.Color
+    let chosen: Sticker.Color?
+    let pick: (Sticker.Color) -> Void
     @Environment(\.journal) private var journal
 
     var body: some View {
         HStack {
             ForEach(Sticker.Color.allCases, id: \.self) { option in
-                Button { color = option } label: {
+                Button { pick(option) } label: {
                     Circle()
                         .fill(journal.sticker(option))
                         .frame(width: 22, height: 22)
                         .overlay(Circle().strokeBorder(journal.stickerBorder, lineWidth: 2))
                         .padding(4)
-                        .overlay(Circle().strokeBorder(option == color ? journal.ink : .clear, lineWidth: 1.5))
+                        .overlay(Circle().strokeBorder(option == chosen ? journal.ink : .clear, lineWidth: 1.5))
                         .frame(maxWidth: .infinity)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(L(option.rawValue.capitalized))
-                .accessibilityAddTraits(option == color ? .isSelected : [])
+                .accessibilityAddTraits(option == chosen ? .isSelected : [])
                 .testID("look-colour-\(option.rawValue)")
             }
         }
@@ -209,7 +240,7 @@ struct ColourRow: View {
 }
 
 struct ShapeRow: View {
-    let shape: Sticker.Shape
+    let shape: Sticker.Shape?
     let color: Sticker.Color
     let pick: (Sticker.Shape) -> Void
     @Environment(\.journal) private var journal

@@ -61,14 +61,14 @@ final class Driver {
         try? rep.representation(using: .png, properties: [:])?.write(to: snapshots.appendingPathComponent("\(name).png"))
     }
 
-    func click(_ id: String, in target: NSWindow? = nil) async {
+    func click(_ id: String, in target: NSWindow? = nil, with modifiers: NSEvent.ModifierFlags = []) async {
         let window = target ?? self.window
         guard let point = center(of: id, in: window) else { return check("element exists: \(id)", false) }
         window.becomeKey()
         // A table tracks a click in a loop of its own that takes the mouse-up from the queue, so the up
         // is queued before the down is sent.
-        NSApp.postEvent(mouseEvent(.leftMouseUp, at: point, in: window), atStart: false)
-        NSApp.sendEvent(mouseEvent(.leftMouseDown, at: point, in: window))
+        NSApp.postEvent(mouseEvent(.leftMouseUp, at: point, in: window, with: modifiers), atStart: false)
+        NSApp.sendEvent(mouseEvent(.leftMouseDown, at: point, in: window, with: modifiers))
         await pause()
     }
 
@@ -77,25 +77,47 @@ final class Driver {
     }
 
     func contextMenu(at point: NSPoint) -> [String] {
+        menu(at: point)?.items.map(\.title) ?? []
+    }
+
+    func choose(_ title: String, inMenuOf id: String) async {
+        let found = center(of: id, in: window).flatMap(menu(at:)).flatMap { item(titled: title, in: $0) }
+        guard let found, let menu = found.menu else { return check("the menu of \(id) has \(title)", false) }
+        menu.performActionForItem(at: menu.index(of: found))
+        await pause()
+    }
+
+    private func menu(at point: NSPoint) -> NSMenu? {
         let event = mouseEvent(.rightMouseDown, at: point, in: window)
         var view = window.contentView?.superview?.hitTest(point)
         while let current = view {
             if let menu = current.menu(for: event) {
                 menu.delegate?.menuNeedsUpdate?(menu)
-                return menu.items.map(\.title)
+                return menu
             }
             view = current.superview
         }
-        return []
+        return nil
+    }
+
+    private func item(titled title: String, in menu: NSMenu) -> NSMenuItem? {
+        for item in menu.items {
+            if item.title == title { return item }
+            if let submenu = item.submenu {
+                submenu.delegate?.menuNeedsUpdate?(submenu)
+                if let found = self.item(titled: title, in: submenu) { return found }
+            }
+        }
+        return nil
     }
 
     private func center(of id: String, in window: NSWindow, offset: CGFloat = 0) -> NSPoint? {
         frame(of: id).map { NSPoint(x: $0.midX, y: window.frame.height - ($0.midY + offset)) }
     }
 
-    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow) -> NSEvent {
+    private func mouseEvent(_ type: NSEvent.EventType, at point: NSPoint, in window: NSWindow, with modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            with: type, location: point, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
             pressure: type == .leftMouseDown ? 1 : 0
         )!

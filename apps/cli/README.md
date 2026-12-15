@@ -1,8 +1,9 @@
 # quipu, the command line
 
-Reads and changes the tasks of the Quipu app on this Mac from Terminal, many at a time, and lets Claude
-Code do the same through its skill. It comes inside the app (`Quipu.app/Contents/Helpers/quipu`), and the
-installer in the [README](../../README.md#install) links it into `~/.local/bin`.
+Reads and changes the tasks, lists and groups of the Quipu app on this Mac from Terminal, many at a time,
+and lets Claude Code do the same through its skill. It comes inside the app
+(`Quipu.app/Contents/Helpers/quipu`), and the installer in the [README](../../README.md#install) links it
+into `~/.local/bin`.
 
 ```sh
 quipu tasks my-day                          # what is in My Day
@@ -10,12 +11,16 @@ quipu add "Call the bank tomorrow 3pm #home"
 printf '%s\n' "Book flights" "Pack" | quipu add - --list Trip
 quipu tasks planned --json | jq -r '.[] | select(.due != null and .due < "2026-12-15") | .id' | quipu edit - --due today
 quipu tasks my-day | quipu done -           # complete everything in My Day
+quipu lists group Flights Hotels --name Trip
+quipu lists edit Flights Hotels --color sage --shape cloud
+quipu groups ungroup Trip                   # the lists stay where the group was
 quipu help                                  # every command and option
 ```
 
 A task is named by its id, or its first characters (at least 4); `-` reads ids from standard input, the
-first word of each line, so the output of one command feeds the next. A batch is checked before anything
-changes. `--json` gives every field, with full ids; `--data-dir PATH` works on other data than the app's.
+first word of each line, so the output of one command feeds the next. A list or a group is named by its
+name or id. A batch is checked before anything changes; the inbox is built in, so the list commands refuse
+it. `--json` gives every field, with full ids; `--data-dir PATH` works on other data than the app's.
 
 ## How it shares the app's data
 

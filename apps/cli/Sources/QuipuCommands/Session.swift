@@ -21,6 +21,7 @@ struct Session {
     func run(_ command: String, _ words: [String]) throws -> String {
         switch command {
         case "lists": return try lists(words)
+        case "groups": return try groups(words)
         case "tasks": return try tasks(words)
         case "show": return try show(words)
         case "add": return try add(words)
@@ -33,16 +34,133 @@ struct Session {
     }
 
     private func lists(_ words: [String]) throws -> String {
-        try arguments.allow([], in: "lists")
-        guard words.first == "add" else {
-            guard words.isEmpty else { throw Usage(message: "quipu lists takes nothing, or add NAME") }
+        let rest = Array(words.dropFirst())
+        switch words.first {
+        case nil:
+            try arguments.allow([], in: "lists")
             return printer.lists(queries.sidebarOrderedLists())
+        case "add": return try addLists(rest)
+        case "edit": return try editLists(rest)
+        case "move": return try moveLists(rest)
+        case "group": return try groupLists(rest)
+        case "put-away": return try putAwayLists(rest)
+        case "delete": return try deleteLists(rest)
+        default: throw Usage(message: "quipu lists takes nothing, or add, edit, move, group, put-away or delete")
         }
-        let title = words.dropFirst().joined(separator: " ")
-        guard !title.isBlank else { throw Usage(message: "quipu lists add needs the new list's name") }
-        let id = store.createList(title: title)
+    }
+
+    private func addLists(_ words: [String]) throws -> String {
+        try arguments.allow(["group"], in: "lists add")
+        let names = words == ["-"] ? lines(input()) : [words.joined(separator: " ")]
+        guard let first = names.first, !first.isBlank else {
+            throw Usage(message: "quipu lists add needs the new list's name, or - to read a name from each line")
+        }
+        let group = try arguments.value("group").map(group)
+        let ids = names.map { store.createList(title: $0, group: group?.id) }
         try saved()
-        return printer.lists(store.state.lists[id].map { [$0] } ?? [])
+        return printer.lists(ids.compactMap { store.state.lists[$0] })
+    }
+
+    private func editLists(_ words: [String]) throws -> String {
+        try arguments.allow(["name", "color", "shape"], in: "lists edit")
+        let name = arguments.value("name")
+        let color = try arguments.value("color").map { try choice($0, Sticker.Color.self, "colour") }
+        let shape = try arguments.value("shape").map { try choice($0, Sticker.Shape.self, "shape") }
+        guard name != nil || color != nil || shape != nil else { throw Usage(message: "say what to change: --name, --color or --shape") }
+        let found = try lists(named: words)
+        if let name { try renaming(found.count, to: name, "list") }
+        if color != nil || shape != nil {
+            store.setStickers(Dictionary(uniqueKeysWithValues: found.map { ($0.id, Sticker(shape ?? $0.sticker.shape, color ?? $0.sticker.color)) }))
+        }
+        if let name { store.renameList(found[0].id, to: name) }
+        try saved()
+        return printer.lists(found.compactMap { store.state.lists[$0.id] })
+    }
+
+    private func moveLists(_ words: [String]) throws -> String {
+        try arguments.allow(["to"], in: "lists move")
+        guard let to = arguments.value("to") else {
+            throw Usage(message: "quipu lists move needs --to GROUP, or --to none to take the lists out of their groups")
+        }
+        let target = to.lowercased() == "none" ? nil : try group(to)
+        let found = try lists(named: words)
+        store.moveLists(found.map(\.id), toGroup: target?.id)
+        try saved()
+        return printer.lists(found.compactMap { store.state.lists[$0.id] })
+    }
+
+    private func groupLists(_ words: [String]) throws -> String {
+        try arguments.allow(["name"], in: "lists group")
+        guard let name = arguments.value("name"), !name.isBlank else { throw Usage(message: "quipu lists group needs --name NAME for the new group") }
+        let found = try lists(named: words)
+        let id = store.groupLists(found.map(\.id), name: name.trimmed)
+        try saved()
+        return printer.groups(id.flatMap { store.state.groups[$0] }.map { [$0] } ?? [])
+    }
+
+    private func putAwayLists(_ words: [String]) throws -> String {
+        try arguments.allow([], in: "lists put-away")
+        let found = try lists(named: words)
+        let shown = printer.lists(found)
+        store.archiveLists(found.map(\.id))
+        try saved()
+        return shown
+    }
+
+    private func deleteLists(_ words: [String]) throws -> String {
+        try arguments.allow([], in: "lists delete")
+        let found = try lists(named: words)
+        let shown = printer.lists(found)
+        store.deleteLists(found.map(\.id))
+        try saved()
+        return shown
+    }
+
+    private func groups(_ words: [String]) throws -> String {
+        let rest = Array(words.dropFirst())
+        switch words.first {
+        case nil:
+            try arguments.allow([], in: "groups")
+            return printer.groups(store.state.sortedGroups)
+        case "edit": return try editGroups(rest)
+        case "ungroup": return try ungroup(rest)
+        default: throw Usage(message: "quipu groups takes nothing, or edit or ungroup")
+        }
+    }
+
+    private func editGroups(_ words: [String]) throws -> String {
+        try arguments.allow(["name", "color", "icon"], in: "groups edit")
+        let name = arguments.value("name")
+        let color = try arguments.value("color").map { try choice($0, Sticker.Color.self, "colour") }
+        let icon = try arguments.value("icon").map { try choice($0, ListGroup.Icon.self, "icon") }
+        guard name != nil || color != nil || icon != nil else { throw Usage(message: "say what to change: --name, --color or --icon") }
+        let found = try groups(named: words)
+        if let name { try renaming(found.count, to: name, "group") }
+        if color != nil || icon != nil {
+            for group in found { store.setGroupLook(group.id, color: color ?? group.color, icon: icon ?? group.icon) }
+        }
+        if let name { store.renameGroup(found[0].id, to: name) }
+        try saved()
+        return printer.groups(found.compactMap { store.state.groups[$0.id] })
+    }
+
+    private func ungroup(_ words: [String]) throws -> String {
+        try arguments.allow([], in: "groups ungroup")
+        let found = try groups(named: words)
+        let freed = found.flatMap { store.state.lists(inGroup: $0.id) }
+        store.ungroup(found.map(\.id))
+        try saved()
+        return printer.lists(freed.compactMap { store.state.lists[$0.id] })
+    }
+
+    private func renaming(_ count: Int, to name: String, _ kind: String) throws {
+        guard count == 1 else { throw Usage(message: "--name renames one \(kind) at a time") }
+        guard !name.isBlank else { throw Usage(message: "a name cannot be empty") }
+    }
+
+    private func choice<Value: RawRepresentable & CaseIterable>(_ word: String, _: Value.Type, _ kind: String) throws -> Value where Value.RawValue == String {
+        if let value = Value.allCases.first(where: { $0.rawValue.lowercased() == word.lowercased() }) { return value }
+        throw Usage(message: "there is no \(kind) \(word): it is \(Value.allCases.map(\.rawValue).joined(separator: ", "))")
     }
 
     private func tasks(_ words: [String]) throws -> String {
@@ -173,16 +291,31 @@ struct Session {
         text.split(whereSeparator: \.isNewline).map { String($0).trimmed }.filter { !$0.isEmpty }
     }
 
+    private func named(_ words: [String], _ kinds: String, by: String) throws -> [String] {
+        guard words != ["-"] else { return lines(input()).compactMap { $0.split(whereSeparator: \.isWhitespace).first.map(String.init) } }
+        guard !words.isEmpty else { throw Usage(message: "name the \(kinds) by \(by), or give - to read their ids from standard input") }
+        return words
+    }
+
     private func tasks(named words: [String]) throws -> [TodoTask] {
-        let piped = words == ["-"]
-        let ids = piped ? lines(input()).compactMap { $0.split(whereSeparator: \.isWhitespace).first.map(String.init) } : words
-        guard piped || !ids.isEmpty else { throw Usage(message: "name the tasks by their ids, or give - to read the ids from standard input") }
-        var found: [TodoTask] = []
-        for id in ids {
-            let task = try task(id)
-            if !found.contains(where: { $0.id == task.id }) { found.append(task) }
+        try unique(named(words, "tasks", by: "their ids").map(task), by: \.id)
+    }
+
+    private func lists(named words: [String]) throws -> [TaskList] {
+        let found = try unique(named(words, "lists", by: "their names or ids").map(list), by: \.id)
+        if let inbox = found.first(where: \.isInbox) {
+            throw Failure(message: "\(inbox.title) is the inbox, which is built in: it cannot be changed, moved, grouped, put away or deleted")
         }
         return found
+    }
+
+    private func groups(named words: [String]) throws -> [ListGroup] {
+        try unique(named(words, "groups", by: "their names or ids").map(group), by: \.id)
+    }
+
+    private func unique<Item>(_ items: [Item], by id: (Item) -> ID) -> [Item] {
+        var seen: Set<ID> = []
+        return items.filter { seen.insert(id($0)).inserted }
     }
 
     private func task(_ id: String) throws -> TodoTask {
@@ -198,17 +331,25 @@ struct Session {
 
     private func list(_ name: String) throws -> TaskList {
         if name.lowercased() == "inbox", let inbox = store.state.inbox { return inbox }
-        let lists = store.state.lists.values.filter { !$0.isArchived }.sorted { $0.id < $1.id }
+        return try find(name, among: store.state.lists.values.filter { !$0.isArchived }, id: \.id, name: \.title, kind: "list")
+    }
+
+    private func group(_ name: String) throws -> ListGroup {
+        try find(name, among: Array(store.state.groups.values), id: \.id, name: \.name, kind: "group")
+    }
+
+    private func find<Item>(_ name: String, among items: [Item], id: (Item) -> ID, name title: (Item) -> String, kind: String) throws -> Item {
+        let items = items.sorted { id($0) < id($1) }
         let key = name.lowercased()
-        if let list = lists.first(where: { $0.id == key }) { return list }
-        let named = lists.filter { $0.title.compare(name.trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        if let item = items.first(where: { id($0) == key }) { return item }
+        let named = items.filter { title($0).compare(name.trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
         if named.count > 1 {
-            throw Failure(message: "\(named.count) lists are called \(name): name one by its id, \(named.map { String($0.id.prefix(8)) }.joined(separator: " or "))")
+            throw Failure(message: "\(named.count) \(kind)s are called \(name): name one by its id, \(named.map { String(id($0).prefix(8)) }.joined(separator: " or "))")
         }
-        if let list = named.first { return list }
-        let started = key.count >= 4 ? lists.filter { $0.id.hasPrefix(key) } : []
+        if let item = named.first { return item }
+        let started = key.count >= 4 ? items.filter { id($0).hasPrefix(key) } : []
         if started.count == 1 { return started[0] }
-        throw Failure(message: "no list is called \(name); quipu lists shows them")
+        throw Failure(message: "no \(kind) is called \(name); quipu \(kind)s shows them")
     }
 
     private var parser: DateParser { DateParser(now: store.now(), calendar: store.calendar) }

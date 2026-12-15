@@ -123,15 +123,15 @@ private func act(_ store: TodoStore, _ random: inout Seeded) {
     case 17:
         store.createList(title: "List \(label)", group: Bool.random(using: &random) ? groups.randomElement(using: &random) : nil)
     case 18:
-        if let list = made.randomElement(using: &random) { store.deleteList(list) }
+        if let list = made.randomElement(using: &random) { store.deleteLists([list]) }
     case 19:
         if let list = made.randomElement(using: &random) {
-            store.moveList(list, toGroup: groups.randomElement(using: &random), at: 0)
+            store.moveLists([list], toGroup: groups.randomElement(using: &random), at: 0)
         }
     case 20:
         store.createGroup(name: "Group \(label)")
     case 21:
-        if let group = groups.randomElement(using: &random) { store.ungroup(group) }
+        if let group = groups.randomElement(using: &random) { store.ungroup([group]) }
     case 22:
         store.undo()
     default:
@@ -162,7 +162,7 @@ private func act(_ store: TodoStore, _ random: inout Seeded) {
         store.toggleMyDay([id])
         store.addStep(title: "步骤", task: id)
         store.toggleCompleted([id])
-        store.archiveList(list)
+        store.archiveLists([list])
         store.keepRecap("{}")
 
         var copy = TodoState()
@@ -322,7 +322,7 @@ private func act(_ store: TodoStore, _ random: inout Seeded) {
         let list = a.createList(title: "Trip")
         try server.exchange(a, b)
 
-        a.deleteList(list)
+        a.deleteLists([list])
         let late = b.addTask(title: "Pack", to: .list(list))!
         try server.exchange(a, b, b, a)
         #expect(b.state.tasks[late]?.listID == space)

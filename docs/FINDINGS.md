@@ -103,6 +103,9 @@ Deliberate departures:
   built in like the smart lists and sits with them: it cannot be changed, duplicated, grouped or put
   away, only hidden, it takes no list, only tasks, and it hides when empty as they do. An empty group
   stays and shows only its next sticker.
+- Picking several lists or groups, which the original does not have: ⌘-click and ⇧-click pick lists, or
+  groups, one kind at a time, and a picked row's menu, drag and look card act on all of them as one
+  undo step. A ⌘-click starts from the open list, as a file manager starts from the selection.
 - Memories (回忆), which the original does not have, is where finished things are kept: receipts kept
   from a recap, and lists put away. A list put away keeps its group and place but leaves the sidebar,
   My Day, the smart lists, the suggestions, the badge and the reminders; search still finds it (in its

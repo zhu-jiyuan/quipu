@@ -95,6 +95,12 @@ groups share one order, which is yours: drag either anywhere. One rule per gestu
   at the foot either goes to the very bottom, a list leaving its group. Tasks go onto a list to move
   there, or onto My Day, Important, Planned or Completed to do what that list means; anywhere else
   they are refused.
+- ⌘-click picks several lists, or several groups (never both), with a light blue wash; ⇧-click picks
+  every one from the last clicked; a plain click or Escape lets them go. A picked row's right click
+  acts on all of them: lists can change their look together (the card without a name; a pick changes
+  every one, Revert puts each back), move into a group or make a new one, leave their groups, be put
+  away or be deleted; groups can be ungrouped. Dragging a picked row takes the others along, in their
+  order, under the same drop rules. Each is one undo step.
 
 A group is a little stack of paper in its colour with its lists on the top sheet; folded, its lists'
 stickers lie fanned out and the number is what is left to do in them. The current list wears a strip of

@@ -33,6 +33,9 @@ final class AppModel {
         didSet { if editing != made { made = nil } }
     }
     private(set) var made: SidebarItem?
+    private(set) var restyling: [ID] = []
+    private(set) var picked: Set<SidebarItem> = []
+    @ObservationIgnored private var pickedFrom: SidebarItem?
     @ObservationIgnored private(set) var dragging: Dragged?
     private(set) var sidebarDrop: SidebarDrop?
     @ObservationIgnored private var sidebarDropRow: String?
@@ -115,20 +118,71 @@ final class AppModel {
 
     func edit(_ item: SidebarItem) {
         showSidebar = true
+        restyling = []
         editing = item
+    }
+
+    func restyle(_ ids: [ID], at anchor: ID) {
+        showSidebar = true
+        restyling = ids
+        editing = .list(anchor)
     }
 
     func discardMade() {
         switch made {
         case .list(let id):
             if selection == .list(id) { selection = .myDay }
-            store.deleteList(id)
+            store.deleteLists([id])
         case .group(let id):
-            store.ungroup(id)
+            store.ungroup([id])
         case nil:
             break
         }
         editing = nil
+    }
+
+    func click(_ item: SidebarItem?, otherwise plain: () -> Void) {
+        let keys = NSApp.currentEvent?.modifierFlags.intersection([.command, .shift]) ?? []
+        guard let item, !keys.isEmpty else {
+            picked = []
+            pickedFrom = item
+            return plain()
+        }
+        let kin = shown.filter { Self.isGroup($0) == Self.isGroup(item) }
+        var base = picked.filter { Self.isGroup($0) == Self.isGroup(item) }
+        if base.isEmpty, case .list(let id) = selection, kin.contains(.list(id)) { base = [.list(id)] }
+        if keys.contains(.shift), let from = pickedFrom, let start = kin.firstIndex(of: from), let end = kin.firstIndex(of: item) {
+            picked = Set(kin[min(start, end)...max(start, end)])
+            return
+        }
+        picked = base.symmetricDifference([item])
+        pickedFrom = item
+    }
+
+    func clearPicked() {
+        picked = []
+    }
+
+    func lists(for id: ID) -> [ID] {
+        guard picked.count > 1, picked.contains(.list(id)) else { return [id] }
+        return queries.sidebarOrderedLists().map(\.id).filter { picked.contains(.list($0)) }
+    }
+
+    func groups(for id: ID) -> [ID] {
+        guard picked.count > 1, picked.contains(.group(id)) else { return [id] }
+        return store.state.sortedGroups.map(\.id).filter { picked.contains(.group($0)) }
+    }
+
+    private var shown: [SidebarItem] {
+        store.state.sidebarItems.flatMap { item -> [SidebarItem] in
+            guard case .group(let id) = item, store.state.groups[id]?.isExpanded == true else { return [item] }
+            return [item] + store.state.lists(inGroup: id).map { .list($0.id) }
+        }
+    }
+
+    private static func isGroup(_ item: SidebarItem) -> Bool {
+        if case .group = item { return true }
+        return false
     }
 
     var editableList: ID? {
@@ -162,23 +216,23 @@ final class AppModel {
             let done = queries.count(.completed)
             store.put(ids, into: container)
             if queries.count(.completed) > done { playCompletionSound() }
-        case (.intoGroup(let group), .list(let id)):
-            store.moveList(id, toGroup: group)
-        case (.intoGroup(nil), .group(let id)):
-            store.moveGroup(id)
-        case (.insert(let group, let index), .list(let id)):
-            store.moveList(id, toGroup: group, at: index)
-        case (.insert(nil, let index), .group(let id)):
-            store.moveGroup(id, at: index)
-        case (.stack(let target), .list(let id)):
-            if let group = store.stackList(id, onto: target, groupName: L("Untitled group")) { edit(.group(group)) }
+        case (.intoGroup(let group), .lists(let ids)):
+            store.moveLists(ids, toGroup: group)
+        case (.intoGroup(nil), .groups(let ids)):
+            store.moveGroups(ids)
+        case (.insert(let group, let index), .lists(let ids)):
+            store.moveLists(ids, toGroup: group, at: index)
+        case (.insert(nil, let index), .groups(let ids)):
+            store.moveGroups(ids, at: index)
+        case (.stack(let target), .lists(let ids)):
+            if let group = store.stackLists(ids, onto: target, groupName: L("Untitled group")) { edit(.group(group)) }
         default:
             break
         }
     }
 
-    func groupAlone(_ id: ID) {
-        if let group = store.groupLists([id], name: L("Untitled group")) { edit(.group(group)) }
+    func groupLists(_ ids: [ID]) {
+        if let group = store.groupLists(ids, name: L("Untitled group")) { edit(.group(group)) }
     }
 
     func toggleCompleted(_ ids: [ID]) {
@@ -221,6 +275,13 @@ final class AppModel {
 
     func documentChanged() {
         if let toast, toast.state != store.state { self.toast = nil }
+        let stays = picked.filter { item in
+            switch item {
+            case .list(let id): store.state.lists[id]?.isArchived == false
+            case .group(let id): store.state.groups[id] != nil
+            }
+        }
+        if stays != picked { picked = stays }
         let existing = selectedTasks.filter { store.state.tasks[$0] != nil }
         if existing != selectedTasks { selectedTasks = existing }
         if case .list(let id) = selection, store.state.lists[id] == nil { selection = .myDay }
@@ -253,19 +314,25 @@ final class AppModel {
         showMemories = true
     }
 
-    func archiveList(_ id: ID) {
-        guard let list = store.state.lists[id], !list.isInbox else { return }
-        if selection == .list(id) { selection = .myDay }
-        store.archiveList(id)
-        showToast(L("Put “%@” away in Memories", list.title))
+    func archiveLists(_ ids: [ID]) {
+        let lists = ids.compactMap { store.state.lists[$0] }.filter { !$0.isInbox }
+        guard let first = lists.first else { return }
+        if lists.contains(where: { selection == .list($0.id) }) { selection = .myDay }
+        store.archiveLists(lists.map(\.id))
+        showToast(lists.count == 1 ? L("Put “%@” away in Memories", first.title) : L("Put %d lists away in Memories", lists.count))
     }
 
-    func deleteList(_ id: ID) {
-        guard let list = store.state.lists[id], !list.isInbox else { return }
-        confirm(L("“%@” and all its tasks will be permanently deleted.", list.title), action: L("Delete list")) {
-            if self.selection == .list(id) { self.selection = .myDay }
-            self.store.deleteList(id)
-            self.showToast(L("Deleted “%@”", list.title))
+    func deleteLists(_ ids: [ID]) {
+        let lists = ids.compactMap { store.state.lists[$0] }.filter { !$0.isInbox }
+        guard let first = lists.first else { return }
+        let one = lists.count == 1
+        let message = one
+            ? L("“%@” and all its tasks will be permanently deleted.", first.title)
+            : L("%d lists and all their tasks will be permanently deleted.", lists.count)
+        confirm(message, action: one ? L("Delete list") : L("Delete %d lists", lists.count)) {
+            if lists.contains(where: { self.selection == .list($0.id) }) { self.selection = .myDay }
+            self.store.deleteLists(lists.map(\.id))
+            self.showToast(one ? L("Deleted “%@”", first.title) : L("Deleted %d lists", lists.count))
         }
     }
 

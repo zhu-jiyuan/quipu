@@ -546,11 +546,12 @@ public final class TodoStore {
         mutate(coalesce: "list-name-\(id)") { $0.lists[id]?.title = title.trimmed }
     }
 
-    public func deleteList(_ id: ID) {
-        guard let list = state.lists[id], !list.isInbox else { return }
+    public func deleteLists(_ ids: [ID]) {
+        let ids = ids.filter { state.lists[$0]?.isInbox == false }
+        guard !ids.isEmpty else { return }
         mutate { state in
-            for task in state.tasks.values where task.listID == id { Self.removeTask(task.id, from: &state) }
-            state.lists[id] = nil
+            for task in state.tasks.values where ids.contains(task.listID) { Self.removeTask(task.id, from: &state) }
+            for id in ids { state.lists[id] = nil }
         }
     }
 
@@ -589,8 +590,12 @@ public final class TodoStore {
         return id
     }
 
-    public func setSticker(_ sticker: Sticker, list id: ID) {
-        mutate(coalesce: "list-look-\(id)") { $0.lists[id]?.sticker = sticker }
+    public func setStickers(_ stickers: [ID: Sticker]) {
+        let stickers = stickers.filter { state.lists[$0.key]?.isInbox == false }
+        guard !stickers.isEmpty else { return }
+        mutate(coalesce: "list-look-" + stickers.keys.sorted().joined(separator: ",")) { state in
+            for (id, sticker) in stickers { state.lists[id]?.sticker = sticker }
+        }
     }
 
     public func setSort(_ sort: SortOrder, for container: Container) {
@@ -609,25 +614,27 @@ public final class TodoStore {
         }
     }
 
-    public func moveList(_ id: ID, toGroup group: ID?, at index: Int? = nil) {
-        guard state.lists[id]?.isInbox == false else { return }
-        let order = placing(.list(id), in: group, at: index)
+    public func moveLists(_ ids: [ID], toGroup group: ID?, at index: Int? = nil) {
+        let ids = ids.filter { state.lists[$0]?.isInbox == false }
+        guard !ids.isEmpty, group.map({ state.groups[$0] != nil }) ?? true else { return }
+        let order = placing(ids.map(SidebarItem.list), in: group, at: index)
         mutate { state in
-            state.lists[id]?.groupID = group
+            for id in ids { state.lists[id]?.groupID = group }
             Self.number(order, in: &state)
         }
     }
 
-    public func moveGroup(_ id: ID, at index: Int? = nil) {
-        guard state.groups[id] != nil else { return }
-        let order = placing(.group(id), in: nil, at: index)
+    public func moveGroups(_ ids: [ID], at index: Int? = nil) {
+        let ids = ids.filter { state.groups[$0] != nil }
+        guard !ids.isEmpty else { return }
+        let order = placing(ids.map(SidebarItem.group), in: nil, at: index)
         mutate { Self.number(order, in: &$0) }
     }
 
-    private func placing(_ item: SidebarItem, in group: ID?, at index: Int?) -> [SidebarItem] {
+    private func placing(_ items: [SidebarItem], in group: ID?, at index: Int?) -> [SidebarItem] {
         let shown = group.map { state.lists(inGroup: $0).map { SidebarItem.list($0.id) } } ?? state.sidebarItems
-        var order = shown.filter { $0 != item }
-        order.insert(item, at: shown.prefix(max(index ?? shown.count, 0)).filter { $0 != item }.count)
+        var order = shown.filter { !items.contains($0) }
+        order.insert(contentsOf: items, at: shown.prefix(max(index ?? shown.count, 0)).filter { !items.contains($0) }.count)
         return order
     }
 
@@ -641,11 +648,12 @@ public final class TodoStore {
     }
 
     @discardableResult
-    public func stackList(_ id: ID, onto target: ID, groupName: String) -> ID? {
-        guard id != target, let onto = state.lists[target] else { return nil }
-        guard let group = onto.groupID else { return groupLists([target, id], name: groupName) }
+    public func stackLists(_ ids: [ID], onto target: ID, groupName: String) -> ID? {
+        let ids = ids.filter { $0 != target }
+        guard !ids.isEmpty, let onto = state.lists[target] else { return nil }
+        guard let group = onto.groupID else { return groupLists([target] + ids, name: groupName) }
         let shown = state.lists(inGroup: group).map(\.id)
-        moveList(id, toGroup: group, at: shown.firstIndex(of: target).map { $0 + 1 })
+        moveLists(ids, toGroup: group, at: shown.firstIndex(of: target).map { $0 + 1 })
         return nil
     }
 
@@ -697,13 +705,21 @@ public final class TodoStore {
         mutate(coalesce: "group-name-\(id)") { $0.groups[id]?.name = name.trimmed }
     }
 
-    public func ungroup(_ id: ID) {
-        guard state.groups[id] != nil else { return }
-        let freed = state.lists(inGroup: id) + state.archivedLists.filter { $0.groupID == id }
-        let order = state.sidebarItems.flatMap { $0 == .group(id) ? freed.map { .list($0.id) } : [$0] }
+    public func ungroup(_ ids: [ID]) {
+        let ids = ids.filter { state.groups[$0] != nil }
+        guard !ids.isEmpty else { return }
+        let freed = Dictionary(uniqueKeysWithValues: ids.map { id in
+            (id, state.lists(inGroup: id) + state.archivedLists.filter { $0.groupID == id })
+        })
+        let order = state.sidebarItems.flatMap { item -> [SidebarItem] in
+            guard case .group(let id) = item, let lists = freed[id] else { return [item] }
+            return lists.map { .list($0.id) }
+        }
         mutate { state in
-            for list in freed { state.lists[list.id]?.groupID = nil }
-            state.groups[id] = nil
+            for (id, lists) in freed {
+                for list in lists { state.lists[list.id]?.groupID = nil }
+                state.groups[id] = nil
+            }
             Self.number(order, in: &state)
         }
     }
@@ -712,10 +728,13 @@ public final class TodoStore {
         mutate(recordUndo: false) { $0.groups[id]?.isExpanded = expanded }
     }
 
-    public func archiveList(_ id: ID) {
-        guard let list = state.lists[id], !list.isInbox, !list.isArchived else { return }
+    public func archiveLists(_ ids: [ID]) {
+        let ids = ids.filter { state.lists[$0].map { !$0.isInbox && !$0.isArchived } ?? false }
+        guard !ids.isEmpty else { return }
         let timestamp = now()
-        mutate { $0.lists[id]?.archivedAt = timestamp }
+        mutate { state in
+            for id in ids { state.lists[id]?.archivedAt = timestamp }
+        }
     }
 
     public func restoreList(_ id: ID) {

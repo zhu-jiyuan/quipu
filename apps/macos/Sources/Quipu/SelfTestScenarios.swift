@@ -578,32 +578,32 @@ extension SelfTest {
               let projects = store.state.groups.values.first(where: { $0.name == "Projects" })?.id
         else { return check("the seeded lists and group are there", false) }
 
-        let before = await ui.drag(.list(home), onto: "sidebar-list-Work", offset: -8)
+        let before = await ui.drag(.lists([home]), onto: "sidebar-list-Work", offset: -8)
         check("a list dropped on the top half of another goes before it", before && store.state.lists(inGroup: nil).map(\.id) == [home, work])
-        let out = await ui.drag(.list(launch), onto: "sidebar-list-Work", offset: 8)
+        let out = await ui.drag(.lists([launch]), onto: "sidebar-list-Work", offset: 8)
         check("on the bottom half it goes after it, out of its group", out && store.state.lists(inGroup: nil).map(\.id) == [home, work, launch])
-        let spot = await ui.drag(.list(work), onto: "group-empty-Projects")
+        let spot = await ui.drag(.lists([work]), onto: "group-empty-Projects")
         check("a list dropped on an empty group's spot goes into it", spot && store.state.lists[work]?.groupID == projects)
-        let row = await ui.drag(.list(home), onto: "group-Projects")
+        let row = await ui.drag(.lists([home]), onto: "group-Projects")
         check("a list dropped on a group's row goes in at its end", row && store.state.lists(inGroup: projects).map(\.id) == [work, home])
 
         store.setGroupExpanded(projects, false)
         await ui.pause(0.4)
-        let sprung = await ui.drag(.list(launch), onto: "group-Projects", hover: 0.9)
+        let sprung = await ui.drag(.lists([launch]), onto: "group-Projects", hover: 0.9)
         check("a folded group opens under a list that stays over it", store.state.groups[projects]?.isExpanded == true)
         check("and takes it", sprung && store.state.lists[launch]?.groupID == projects)
 
-        let alone = await ui.drag(.list(home), onto: "new-list")
-        let last = await ui.drag(.list(work), onto: "new-list")
+        let alone = await ui.drag(.lists([home]), onto: "new-list")
+        let last = await ui.drag(.lists([work]), onto: "new-list")
         check("a list dropped on the next sticker leaves its group and goes last", alone && last && store.state.lists(inGroup: nil).map(\.id) == [home, work])
-        let again = await ui.drag(.list(home), onto: "new-list")
+        let again = await ui.drag(.lists([home]), onto: "new-list")
         check("one outside any group goes to the foot too", again && store.state.sidebarItems == [.group(projects), .list(work), .list(home)])
-        let sunk = await ui.drag(.group(projects), onto: "new-list")
+        let sunk = await ui.drag(.groups([projects]), onto: "new-list")
         check("and so does a group", sunk && store.state.sidebarItems == [.list(work), .list(home), .group(projects)])
-        let raised = await ui.drag(.group(projects), onto: "sidebar-list-Home", offset: -8)
+        let raised = await ui.drag(.groups([projects]), onto: "sidebar-list-Home", offset: -8)
         check("a group dragged by its row goes where the line shows, among the lists",
               raised && store.state.sidebarItems == [.list(work), .group(projects), .list(home)])
-        let ahead = await ui.drag(.list(home), onto: "group-Projects", offset: -10)
+        let ahead = await ui.drag(.lists([home]), onto: "group-Projects", offset: -10)
         check("a list dropped on a group row's top edge goes before the group",
               ahead && store.state.sidebarItems == [.list(work), .list(home), .group(projects)])
     }
@@ -613,7 +613,7 @@ extension SelfTest {
               let projects = store.state.groups.values.first(where: { $0.name == "Projects" })?.id
         else { return check("the seeded lists and group are there", false) }
 
-        let stacked = await ui.drag(.list(home), onto: "sidebar-list-Work")
+        let stacked = await ui.drag(.lists([home]), onto: "sidebar-list-Work")
         await ui.pause(0.5)
         let group = store.state.lists[work]?.groupID
         check("a list dropped on the middle of another makes a group of the two",
@@ -631,10 +631,83 @@ extension SelfTest {
             check("its card opens to name it", false)
         }
 
-        let joined = await ui.drag(.list(home), onto: "sidebar-list-Launch plan")
+        let joined = await ui.drag(.lists([home]), onto: "sidebar-list-Launch plan")
         check("onto a list in a group it joins that group, after it", joined && store.state.lists(inGroup: projects).map(\.id) == [launch, home])
-        let inbox = await ui.drag(.list(work), onto: "sidebar-list-Tasks")
+        let inbox = await ui.drag(.lists([work]), onto: "sidebar-list-Tasks")
         check("the inbox takes no list", !inbox && store.state.lists[work]?.groupID == group)
+    }
+
+    func pickingSeveral() async {
+        guard let work = list(titled: "Work")?.id, let home = list(titled: "Home")?.id, let launch = list(titled: "Launch plan")?.id,
+              let projects = store.state.groups.values.first(where: { $0.name == "Projects" })?.id
+        else { return check("the seeded lists and group are there", false) }
+        await ui.click("sidebar-list-Work")
+        await ui.click("sidebar-list-Home", with: .command)
+        check("⌘-click picks a list along with the open one", ui.text("sidebar-list-Work") == "picked" && ui.text("sidebar-list-Home") == "picked")
+        await ui.snapshot("19-picked-lists")
+        await ui.click("sidebar-list-Work")
+        check("a plain click opens a list and lets the others go", model.picked.isEmpty && model.selection == .list(work))
+        await ui.click("sidebar-list-Launch plan", with: .shift)
+        check("⇧-click picks every list from the one clicked last", model.picked == [.list(work), .list(home), .list(launch)])
+        await ui.click("group-Projects", with: .command)
+        check("lists and groups are not picked together", model.picked == [.group(projects)])
+        await ui.pressEscape()
+        check("Escape lets them go", model.picked.isEmpty)
+
+        await ui.click("sidebar-list-Work")
+        await ui.click("sidebar-list-Home", with: .command)
+        let menu = ui.contextMenu("sidebar-list-Home")
+        check("a picked list's right click acts on all that are picked", menu.contains(L("Delete %d lists", 2)) && menu.contains(L("Edit look…")))
+        check("another list's right click acts on it alone", ui.contextMenu("sidebar-list-Launch plan").contains(L("Delete list")))
+
+        let looks = [work, home].map { store.state.lists[$0]?.sticker }
+        await ui.choose(L("Edit look…"), inMenuOf: "sidebar-list-Home")
+        await ui.pause(0.4)
+        if let card = ui.popover {
+            check("the card for several has no name to type", !ui.exists("look-name"))
+            await ui.click("look-colour-coral", in: card)
+            await ui.click("look-shape-cloud", in: card)
+            check("a pick on it changes every one", [work, home].allSatisfy { store.state.lists[$0]?.sticker == Sticker(.cloud, .coral) })
+            await ui.snapshot("19b-look-of-several", of: card)
+            await ui.click("look-revert", in: card)
+            await ui.pause(0.4)
+        } else {
+            check("Edit look… opens one card for them", false)
+        }
+        check("Revert puts each back as it was", [work, home].map { store.state.lists[$0]?.sticker } == looks && ui.popover == nil)
+
+        let stacked = await ui.drag(.lists(model.lists(for: home)), onto: "sidebar-list-Launch plan")
+        await ui.pause(0.5)
+        check("dragging a picked list takes the others along, in their order",
+              stacked && store.state.lists(inGroup: projects).map(\.id) == [launch, work, home])
+
+        await ui.choose(L("Put away in Memories"), inMenuOf: "sidebar-list-Home")
+        await ui.pause(0.4)
+        check("they are put away together", [work, home].allSatisfy { store.state.lists[$0]?.isArchived == true } && model.picked.isEmpty)
+        await ui.menuKey("z")
+        await ui.pause(0.4)
+        check("and come back with one undo", [work, home].allSatisfy { store.state.lists[$0]?.isArchived == false })
+
+        await ui.click("sidebar-list-Work")
+        await ui.click("sidebar-list-Home", with: .command)
+        await ui.choose(L("Delete %d lists", 2), inMenuOf: "sidebar-list-Work")
+        await ui.pause(0.4)
+        check("they are deleted together", store.state.lists[work] == nil && store.state.lists[home] == nil)
+        await ui.menuKey("z")
+        await ui.pause(0.4)
+        check("and come back with one undo", store.state.lists[work] != nil && store.state.lists[home] != nil)
+
+        let later = store.createGroup(name: "Later")
+        store.moveLists([home], toGroup: later)
+        await ui.pause(0.4)
+        await ui.click("group-Projects", with: .command)
+        await ui.click("group-Later", with: .command)
+        check("⌘-click picks groups too, and a click on one does not fold it",
+              ui.text("group-Projects") == "picked" && ui.text("group-Later") == "picked" && store.state.groups[projects]?.isExpanded == true)
+        await ui.choose(L("Ungroup %d groups", 2), inMenuOf: "group-Later")
+        await ui.pause(0.4)
+        check("ungrouping several leaves each one's lists where it was",
+              store.state.groups.isEmpty && Array(store.state.sidebarItems.suffix(3)) == [.list(launch), .list(work), .list(home)])
     }
 
     func taskDrop() async {
@@ -781,6 +854,10 @@ extension SelfTest {
         check("the inbox is a stamp beside the smart lists, above the lists made",
               abs((stamp?.midY ?? 0) - (inbox?.midY ?? -9)) < 1 && (inbox?.maxY ?? 0) < (tile?.minY ?? 0))
         await ui.snapshot("15-sticker-grid")
+        await ui.click("sidebar-list-Work")
+        await ui.click("sidebar-list-Home", with: .command)
+        check("⌘-click picks tiles as it picks rows", ui.text("sidebar-list-Work") == "picked" && ui.text("sidebar-list-Home") == "picked")
+        await ui.pressEscape()
 
         await ui.click("new-list")
         await ui.pause(0.4)
@@ -793,7 +870,7 @@ extension SelfTest {
         let garden = list(titled: "Garden")?.id
         check("named on the card, and open", garden.map { model.selection == .list($0) } ?? false)
 
-        let stacked = await ui.drag(.list(list(titled: "Home")?.id ?? ""), onto: "sidebar-list-Work")
+        let stacked = await ui.drag(.lists([list(titled: "Home")?.id ?? ""]), onto: "sidebar-list-Work")
         await ui.pause(0.5)
         let group = list(titled: "Work")?.groupID
         check("a sticker dropped on another makes a group of the two", stacked && group != nil && list(titled: "Home")?.groupID == group)

@@ -37,12 +37,27 @@ struct Printer {
             return encode(lists.map { list in
                 [
                     "id": list.id, "title": list.title, "inbox": list.isInbox, "group": group(list) ?? NSNull(),
-                    "open": queries.count(.list(list.id)),
+                    "open": queries.count(.list(list.id)), "color": list.sticker.color.rawValue, "shape": list.sticker.shape.rawValue,
                 ] as [String: Any]
             })
         }
         return lists.map { list in
             "\(list.id.prefix(8))  \(list.title)  \(queries.count(.list(list.id))) open" + (group(list).map { "  in \($0)" } ?? "") + "\n"
+        }.joined()
+    }
+
+    func groups(_ groups: [ListGroup]) -> String {
+        if json {
+            return encode(groups.map { group in
+                [
+                    "id": group.id, "name": group.name, "color": group.color.rawValue, "icon": group.icon.rawValue,
+                    "lists": state.lists(inGroup: group.id).map { ["id": $0.id, "title": $0.title] },
+                ] as [String: Any]
+            })
+        }
+        return groups.map { group in
+            let lists = state.lists(inGroup: group.id).map(\.title)
+            return "\(group.id.prefix(8))  \(group.name)  " + (lists.isEmpty ? "no lists" : lists.joined(separator: ", ")) + "\n"
         }.joined()
     }
 

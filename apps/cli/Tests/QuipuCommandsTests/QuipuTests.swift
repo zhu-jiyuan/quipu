@@ -237,6 +237,65 @@ private func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
         #expect(lists.first?["inbox"] as? Bool == true)
     }
 
+    private func list(_ title: String) -> TaskList? {
+        store.state.lists.values.first { $0.title == title }
+    }
+
+    @Test func listsAndGroupsChangeSeveralAtATime() throws {
+        for name in ["A", "B", "C"] { quipu("lists", "add", name) }
+        let grouped = quipu("lists", "group", "A", "b", "--name", "Work", "--json")
+        #expect(grouped.status == 0)
+        let work = try #require(store.state.groups.values.first { $0.name == "Work" })
+        #expect(store.state.lists(inGroup: work.id).map(\.title) == ["A", "B"])
+        #expect(try json(grouped).first?["name"] as? String == "Work")
+        #expect(quipu("lists", "move", "C", "--to", "work").status == 0)
+        #expect(store.state.lists(inGroup: work.id).map(\.title) == ["A", "B", "C"])
+        #expect(quipu("lists", "edit", "A", "C", "--color", "Pink", "--shape", "star").status == 0)
+        #expect(list("A")?.sticker == Sticker(.star, .pink) && list("C")?.sticker == Sticker(.star, .pink))
+        #expect(list("B")?.sticker != Sticker(.star, .pink))
+        #expect(quipu("lists", "move", "A", "--to", "none").status == 0)
+        #expect(list("A")?.groupID == nil)
+        #expect(quipu("groups", "edit", "Work", "--name", "Job", "--icon", "LEAF").status == 0)
+        #expect(store.state.groups[work.id].map { $0.name == "Job" && $0.icon == .leaf } == true)
+        let freed = quipu("groups", "ungroup", "job")
+        #expect(freed.status == 0 && freed.output.contains("B") && store.state.groups.isEmpty)
+        #expect(quipu("lists", "put-away", "B").status == 0)
+        #expect(list("B")?.isArchived == true)
+        quipu("add", "In C", "--list", "C")
+        #expect(quipu("lists", "delete", "A", "C").status == 0)
+        #expect(list("A") == nil && list("C") == nil && task("In C") == nil)
+    }
+
+    @Test func aBatchOfListsOrGroupsWithOneThatIsNotThereChangesNothing() {
+        quipu("lists", "add", "A")
+        quipu("lists", "add", "B")
+        let look = list("A")?.sticker
+        let missing = quipu("lists", "delete", "A", "Nope")
+        #expect(missing.status == 1 && missing.error.contains("no list is called Nope"))
+        #expect(list("A") != nil)
+        let inbox = quipu("lists", "put-away", "B", "inbox")
+        #expect(inbox.status == 1 && inbox.error.contains("built in"))
+        #expect(list("B")?.isArchived == false && store.state.inbox?.isArchived == false)
+        #expect(quipu("lists", "edit", "A", "Tasks", "--color", "pink").status == 1)
+        #expect(quipu("lists", "edit", "A", "--color", "red").error.contains("butter, pink, blue, sage, coral"))
+        #expect(quipu("lists", "edit", "A", "B", "--name", "C").status == 2)
+        #expect(quipu("lists", "move", "A", "--to", "Nowhere").status == 1)
+        #expect(quipu("groups", "ungroup", "Nowhere").status == 1)
+        #expect(quipu("lists", "sort").status == 2)
+        #expect(list("A")?.sticker == look && store.state.groups.isEmpty)
+    }
+
+    @Test func listsAddMakesAListOfEachLineOfItsInputInTheGroupNamed() throws {
+        quipu("lists", "add", "Seed")
+        quipu("lists", "group", "Seed", "--name", "Trip")
+        let outcome = quipu("lists", "add", "-", "--group", "trip", input: "Flights\nHotels\n\n")
+        #expect(outcome.status == 0)
+        let trip = try #require(store.state.groups.values.first { $0.name == "Trip" })
+        #expect(store.state.lists(inGroup: trip.id).map(\.title) == ["Seed", "Flights", "Hotels"])
+        let groups = try json(quipu("groups", "--json"))
+        #expect((groups.first?["lists"] as? [[String: Any]])?.compactMap { $0["title"] as? String } == ["Seed", "Flights", "Hotels"])
+    }
+
     @Test func mistakesInTheCommandLineAreUsageErrors() {
         #expect(quipu().status == 0)
         #expect(quipu().output.hasPrefix("quipu: your Quipu to-do list"))

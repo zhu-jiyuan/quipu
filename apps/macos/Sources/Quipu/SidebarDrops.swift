@@ -6,23 +6,25 @@ import TodoCore
 /// text can be read.
 enum Dragged: Equatable {
     case tasks([ID])
-    case list(ID)
-    case group(ID)
+    case lists([ID])
+    case groups([ID])
 
     var payload: String {
         switch self {
         case .tasks(let ids): "todo-task:" + ids.joined(separator: ",")
-        case .list(let id): "todo-list:" + id
-        case .group(let id): "todo-group:" + id
+        case .lists(let ids): "todo-list:" + ids.joined(separator: ",")
+        case .groups(let ids): "todo-group:" + ids.joined(separator: ",")
         }
     }
 
     init?(payload: String) {
         let parts = payload.split(separator: ":", maxSplits: 1).map(String.init)
-        switch (parts.first, parts.count) {
-        case ("todo-task", 2): self = .tasks(parts[1].components(separatedBy: ","))
-        case ("todo-list", 2): self = .list(parts[1])
-        case ("todo-group", 2): self = .group(parts[1])
+        guard parts.count == 2 else { return nil }
+        let ids = parts[1].components(separatedBy: ",")
+        switch parts[0] {
+        case "todo-task": self = .tasks(ids)
+        case "todo-list": self = .lists(ids)
+        case "todo-group": self = .groups(ids)
         default: return nil
         }
     }
@@ -52,7 +54,7 @@ struct SidebarDropDelegate: DropDelegate {
     }
 
     func dropEntered(info: DropInfo) {
-        guard let group = opens, case .list = model.dragging else { return }
+        guard let group = opens, case .lists = model.dragging else { return }
         model.springOpen?.cancel()
         model.springOpen = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(600))

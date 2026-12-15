@@ -537,7 +537,7 @@ private func parse(_ text: String) -> TaskDraft {
         let list = store.createList(title: "Work")
         let task = store.addTask(title: "t", to: .list(list))!
         store.addStep(title: "s", task: task)
-        store.deleteList(list)
+        store.deleteLists([list])
         #expect(store.state.lists[list] == nil && store.state.tasks.isEmpty && store.state.steps.isEmpty)
         store.undo()
         #expect(store.state.tasks[task] != nil && store.state.steps.count == 1)
@@ -557,7 +557,7 @@ private func parse(_ text: String) -> TaskDraft {
     @Test func inboxCannotBeDeletedOrRenamed() throws {
         let store = try makeStore()
         let inbox = store.state.inbox!.id
-        store.deleteList(inbox)
+        store.deleteLists([inbox])
         store.renameList(inbox, to: "x")
         #expect(store.state.lists[inbox]?.title == "Tasks")
     }
@@ -573,7 +573,7 @@ private func parse(_ text: String) -> TaskDraft {
         store.addTask(title: "Venue plants", to: .list(other))
         let position = store.state.lists[list]!.position
 
-        store.archiveList(list)
+        store.archiveLists([list])
         let q = store.queries
         #expect(store.state.lists(inGroup: group).isEmpty)
         #expect(q.sidebarOrderedLists().allSatisfy { $0.id != list })
@@ -590,7 +590,7 @@ private func parse(_ text: String) -> TaskDraft {
         store.undo()
         #expect(store.state.lists[list]?.isArchived == true)
 
-        store.archiveList(store.state.inbox!.id)
+        store.archiveLists([store.state.inbox!.id])
         #expect(store.state.inbox?.isArchived == false)
     }
 
@@ -600,8 +600,8 @@ private func parse(_ text: String) -> TaskDraft {
         let group = store.createGroup(name: "G")
         let list = store.createList(title: "L", group: group)
         let after = store.createList(title: "After")
-        store.archiveList(list)
-        store.ungroup(group)
+        store.archiveLists([list])
+        store.ungroup([group])
         #expect(store.state.lists[list]?.groupID == nil)
         store.restoreList(list)
         #expect(store.state.sidebarItems == [.list(before), .list(list), .list(after)])
@@ -628,11 +628,11 @@ private func parse(_ text: String) -> TaskDraft {
         let inside = store.createList(title: "In", group: group)
         let b = store.createList(title: "B")
         #expect(store.state.sidebarItems == [.list(a), .group(group), .list(b)])
-        store.moveGroup(group, at: 0)
+        store.moveGroups([group], at: 0)
         #expect(store.state.sidebarItems == [.group(group), .list(a), .list(b)])
-        store.moveList(b, toGroup: nil, at: 1)
+        store.moveLists([b], toGroup: nil, at: 1)
         #expect(store.state.sidebarItems == [.group(group), .list(b), .list(a)])
-        store.moveGroup(group)
+        store.moveGroups([group])
         #expect(store.state.sidebarItems == [.list(b), .list(a), .group(group)])
         #expect(store.queries.sidebarOrderedLists().map(\.id) == [store.state.inbox!.id, b, a, inside])
         let later = store.createGroup(name: "Later")
@@ -648,7 +648,7 @@ private func parse(_ text: String) -> TaskDraft {
         let last = store.createList(title: "Last")
         let alone = store.groupLists([a], name: "Alone")!
         #expect(store.state.sidebarItems == [.list(first), .group(group), .group(alone), .list(last)])
-        store.ungroup(group)
+        store.ungroup([group])
         #expect(store.state.sidebarItems == [.list(first), .list(b), .group(alone), .list(last)])
     }
 
@@ -658,8 +658,8 @@ private func parse(_ text: String) -> TaskDraft {
         let b = store.createList(title: "Untitled list")
         #expect(store.state.lists[b]?.title == "Untitled list (1)")
         let group = store.createGroup(name: "G")
-        store.moveList(a, toGroup: group)
-        store.ungroup(group)
+        store.moveLists([a], toGroup: group)
+        store.ungroup([group])
         #expect(store.state.groups.isEmpty)
         #expect(store.state.lists[a]?.groupID == nil)
     }
@@ -670,24 +670,24 @@ private func parse(_ text: String) -> TaskDraft {
         let a = store.createList(title: "A", group: group)
         let b = store.createList(title: "B", group: group)
         let c = store.createList(title: "C")
-        store.moveList(c, toGroup: group, at: 1)
+        store.moveLists([c], toGroup: group, at: 1)
         #expect(store.state.lists(inGroup: group).map(\.id) == [a, c, b])
-        store.moveList(a, toGroup: nil)
+        store.moveLists([a], toGroup: nil)
         #expect(store.state.lists(inGroup: nil).map(\.id) == [a])
-        store.moveList(a, toGroup: group, at: 0)
+        store.moveLists([a], toGroup: group, at: 0)
         #expect(store.state.lists(inGroup: group).map(\.id) == [a, c, b])
     }
 
     @Test func aListMovesToWhereItIsDroppedAmongTheShownLists() throws {
         let store = try makeStore()
         let ids = ["A", "B", "C"].map { store.createList(title: $0) }
-        store.moveList(ids[0], toGroup: nil, at: 2)
+        store.moveLists([ids[0]], toGroup: nil, at: 2)
         #expect(store.state.lists(inGroup: nil).map(\.id) == [ids[1], ids[0], ids[2]])
-        store.moveList(ids[2], toGroup: nil, at: 0)
+        store.moveLists([ids[2]], toGroup: nil, at: 0)
         #expect(store.state.lists(inGroup: nil).map(\.id) == [ids[2], ids[1], ids[0]])
-        store.moveList(ids[1], toGroup: nil, at: 1)
+        store.moveLists([ids[1]], toGroup: nil, at: 1)
         #expect(store.state.lists(inGroup: nil).map(\.id) == [ids[2], ids[1], ids[0]])
-        store.moveList(ids[2], toGroup: nil, at: 9)
+        store.moveLists([ids[2]], toGroup: nil, at: 9)
         #expect(store.state.lists(inGroup: nil).map(\.id) == [ids[1], ids[0], ids[2]])
     }
 
@@ -698,14 +698,105 @@ private func parse(_ text: String) -> TaskDraft {
         let b = store.createList(title: "B", group: group)
         let c = store.createList(title: "C")
         let d = store.createList(title: "D")
-        #expect(store.stackList(c, onto: a, groupName: "New") == nil)
+        #expect(store.stackLists([c], onto: a, groupName: "New") == nil)
         #expect(store.state.lists(inGroup: group).map(\.id) == [a, c, b])
-        #expect(store.stackList(a, onto: b, groupName: "New") == nil)
+        #expect(store.stackLists([a], onto: b, groupName: "New") == nil)
         #expect(store.state.lists(inGroup: group).map(\.id) == [c, b, a])
-        let made = store.stackList(c, onto: d, groupName: "New")
+        let made = store.stackLists([c], onto: d, groupName: "New")
         #expect(made != nil && store.state.groups[made!]?.name == "New")
         #expect(store.state.lists(inGroup: made).map(\.id) == [d, c])
-        #expect(store.stackList(d, onto: d, groupName: "x") == nil)
+        #expect(store.stackLists([d], onto: d, groupName: "x") == nil)
+    }
+
+    @Test func severalListsMoveAsOneBlockInTheOrderGiven() throws {
+        let store = try makeStore()
+        let group = store.createGroup(name: "G")
+        let a = store.createList(title: "A", group: group)
+        let b = store.createList(title: "B", group: group)
+        let c = store.createList(title: "C")
+        let d = store.createList(title: "D")
+        store.moveLists([d, b], toGroup: group, at: 1)
+        #expect(store.state.lists(inGroup: group).map(\.id) == [a, d, b])
+        #expect(store.state.sidebarItems == [.group(group), .list(c)])
+        store.moveLists([a, b], toGroup: nil, at: 0)
+        #expect(store.state.sidebarItems == [.list(a), .list(b), .group(group), .list(c)])
+        store.undo()
+        #expect(store.state.lists(inGroup: group).map(\.id) == [a, d, b])
+        store.moveLists([c, store.state.inbox!.id], toGroup: "no such group")
+        #expect(store.state.lists[c]?.groupID == nil)
+    }
+
+    @Test func severalGroupsMoveAsOneBlock() throws {
+        let store = try makeStore()
+        let a = store.createList(title: "A")
+        let g = store.createGroup(name: "G")
+        let h = store.createGroup(name: "H")
+        let b = store.createList(title: "B")
+        store.moveGroups([h, g], at: 0)
+        #expect(store.state.sidebarItems == [.group(h), .group(g), .list(a), .list(b)])
+        store.moveGroups([g, h])
+        #expect(store.state.sidebarItems == [.list(a), .list(b), .group(g), .group(h)])
+    }
+
+    @Test func severalListsStackedOnOneMakeAGroupWithItOrJoinItsGroup() throws {
+        let store = try makeStore()
+        let a = store.createList(title: "A")
+        let b = store.createList(title: "B")
+        let c = store.createList(title: "C")
+        let made = try #require(store.stackLists([c, b, a], onto: b, groupName: "New"))
+        #expect(store.state.lists(inGroup: made).map(\.id) == [b, c, a])
+        #expect(store.state.sidebarItems == [.group(made)])
+        let d = store.createList(title: "D")
+        let e = store.createList(title: "E")
+        #expect(store.stackLists([d, e], onto: c, groupName: "x") == nil)
+        #expect(store.state.lists(inGroup: made).map(\.id) == [b, c, d, e, a])
+    }
+
+    @Test func severalGroupsAreTakenApartEachInItsPlace() throws {
+        let store = try makeStore()
+        let g = store.createGroup(name: "G")
+        let a = store.createList(title: "A", group: g)
+        let middle = store.createList(title: "Middle")
+        let h = store.createGroup(name: "H")
+        let b = store.createList(title: "B", group: h)
+        let c = store.createList(title: "C", group: h)
+        store.ungroup([g, h])
+        #expect(store.state.groups.isEmpty)
+        #expect(store.state.sidebarItems == [.list(a), .list(middle), .list(b), .list(c)])
+        store.undo()
+        #expect(store.state.sidebarItems == [.group(g), .list(middle), .group(h)])
+    }
+
+    @Test func severalListsArePutAwayOrDeletedInOneStep() throws {
+        let store = try makeStore()
+        let a = store.createList(title: "A")
+        let b = store.createList(title: "B")
+        let c = store.createList(title: "C")
+        store.addTask(title: "in b", to: .list(b))
+        let inbox = store.state.inbox!.id
+        store.archiveLists([a, b, inbox])
+        #expect(store.state.lists[a]?.isArchived == true && store.state.lists[b]?.isArchived == true)
+        #expect(store.state.lists[inbox]?.isArchived == false)
+        store.undo()
+        #expect(store.state.lists[a]?.isArchived == false && store.state.lists[b]?.isArchived == false)
+        store.deleteLists([b, c, inbox])
+        #expect(store.state.lists[b] == nil && store.state.lists[c] == nil && store.state.lists[inbox] != nil)
+        #expect(store.state.tasks.isEmpty)
+        store.undo()
+        #expect(store.state.lists[b] != nil && store.state.lists[c] != nil && store.state.tasks.count == 1)
+    }
+
+    @Test func stickersOfSeveralListsChangeInOneUndoStep() throws {
+        let store = try makeStore()
+        let a = store.createList(title: "A", sticker: Sticker(.circle, .blue))
+        let b = store.createList(title: "B", sticker: Sticker(.heart, .sage))
+        let inbox = store.state.inbox!
+        store.setStickers([a: Sticker(.circle, .pink), b: Sticker(.heart, .pink), inbox.id: Sticker(.star, .pink)])
+        store.setStickers([a: Sticker(.star, .pink), b: Sticker(.star, .pink)])
+        #expect(store.state.lists[a]?.sticker == Sticker(.star, .pink) && store.state.lists[b]?.sticker == Sticker(.star, .pink))
+        #expect(store.state.lists[inbox.id]?.sticker == inbox.sticker)
+        store.undo()
+        #expect(store.state.lists[a]?.sticker == Sticker(.circle, .blue) && store.state.lists[b]?.sticker == Sticker(.heart, .sage))
     }
 
     @Test func tasksPutIntoAContainerBelongThereInTheOrderGiven() throws {
@@ -823,7 +914,7 @@ private func parse(_ text: String) -> TaskDraft {
         store.toggleCompleted([ids[3]])
         let list = store.createList(title: "Old")
         store.moveTasks([ids[4]], toList: list)
-        store.archiveList(list)
+        store.archiveLists([list])
         #expect(store.queries.pendingReminders(after: monday, limit: 60).map(\.id) == [ids[1], ids[2]])
         #expect(store.queries.pendingReminders(after: monday, limit: 1).map(\.id) == [ids[1]])
     }
@@ -945,7 +1036,7 @@ private func parse(_ text: String) -> TaskDraft {
             store.addStep(title: "步骤", task: id)
             store.addAttachment(Attachment(taskID: id, name: "a.pdf", size: 12, addedAt: monday))
             store.setSort(SortOrder(type: .alphabetical, ascending: false), for: .list(list))
-            store.setSticker(Sticker(.heart, .pink), list: list)
+            store.setStickers([list: Sticker(.heart, .pink)])
             store.setGroupLook(group, color: .sage, icon: .leaf)
             expected = store.state
         }
@@ -961,7 +1052,7 @@ private func parse(_ text: String) -> TaskDraft {
             let store = try makeStore(try Database(path: path))
             let list = store.createList(title: "Launch")
             store.addTask(title: "t", to: .list(list))
-            store.archiveList(list)
+            store.archiveLists([list])
             kept = store.keepRecap(#"{"title":"清单收割机"}"#)
             store.keepRecap("{}")
             expected = store.state
@@ -995,7 +1086,7 @@ private func parse(_ text: String) -> TaskDraft {
         let list = store.createList(title: "L")
         let id = store.addTask(title: "t", to: .list(list))!
         store.addStep(title: "s", task: id)
-        store.deleteList(list)
+        store.deleteLists([list])
         #expect(try Database(path: path).load().state.tasks.isEmpty)
         store.undo()
         let loaded = try Database(path: path).load().state
@@ -1163,7 +1254,7 @@ private func parse(_ text: String) -> TaskDraft {
         let (first, second) = (store.state.lists[a]!.sticker, store.state.lists[b]!.sticker)
         #expect(first.color != second.color && first.shape != second.shape)
         #expect(store.state.lists[c]?.sticker == Sticker(.star, .coral))
-        store.setSticker(Sticker(.cloud, .sage), list: a)
+        store.setStickers([a: Sticker(.cloud, .sage)])
         #expect(store.state.lists[a]?.sticker == Sticker(.cloud, .sage))
         store.undo()
         #expect(store.state.lists[a]?.sticker == next)

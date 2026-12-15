@@ -9,7 +9,9 @@ struct Failure: Error {
 }
 
 struct Arguments {
-    private static let valued: Set<String> = ["list", "search", "note", "step", "to", "title", "due", "remind", "data-dir"]
+    private static let valued: Set<String> = [
+        "list", "search", "note", "step", "to", "title", "due", "remind", "data-dir", "name", "color", "shape", "icon", "group",
+    ]
     private static let switches: Set<String> = ["json", "help", "my-day", "not-my-day", "important", "not-important"]
     private static let everywhere: Set<String> = ["json", "help", "data-dir"]
 

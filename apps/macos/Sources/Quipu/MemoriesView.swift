@@ -259,7 +259,7 @@ struct MemoriesSheet: View {
                         .tint(journal.inkBlue)
                         .controlSize(.large)
                         .testID("memory-restore")
-                    Button(L("Delete…")) { model.deleteList(id) }
+                    Button(L("Delete…")) { model.deleteLists([id]) }
                         .buttonStyle(.plain)
                         .foregroundStyle(journal.alert)
                 }

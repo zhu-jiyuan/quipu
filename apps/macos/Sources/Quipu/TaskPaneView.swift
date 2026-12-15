@@ -311,7 +311,7 @@ private struct TaskHeader: View {
         if case .list(let id) = container, let list = store.state.lists[id], !list.isInbox {
             let tasks = store.state.tasks(inList: id)
             if !tasks.isEmpty, tasks.allSatisfy(\.isCompleted) {
-                Button { model.archiveList(id) } label: {
+                Button { model.archiveLists([id]) } label: {
                     Label(L("Put away in Memories"), systemImage: "archivebox")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(journal.inkBlue)
@@ -408,7 +408,7 @@ private struct TaskHeader: View {
             }
             ListActions(model: model)
             if case .list(let id) = container, store.state.lists[id]?.isInbox == false {
-                Button(L("Delete list"), role: .destructive) { model.deleteList(id) }
+                Button(L("Delete list"), role: .destructive) { model.deleteLists([id]) }
             }
         } label: {
             Image(systemName: "ellipsis")

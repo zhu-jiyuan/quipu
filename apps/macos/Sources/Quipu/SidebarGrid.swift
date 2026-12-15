@@ -114,7 +114,7 @@ private struct NewListTile: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 72)
-        .background { SlotBackground(isCurrent: false, hovering: hovering) }
+        .background { SlotBackground(isCurrent: false, isPicked: false, hovering: hovering) }
         .dropOutline(spot.isTargeted, RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onHover { hovering = $0 }
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
@@ -149,7 +149,7 @@ private struct Tile<Icon: View, Actions: View>: View {
         .frame(maxWidth: .infinity)
         .frame(height: isStamp ? nil : 72)
         .padding(.vertical, isStamp ? 6 : 0)
-        .background { SlotBackground(isCurrent: spot.isCurrent, hovering: hovering) }
+        .background { SlotBackground(isCurrent: spot.isCurrent, isPicked: spot.isPicked, hovering: hovering) }
         .dropOutline(spot.isTarget, RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(alignment: .bottom) {
             if let hint = spot.hint { DropHint(text: hint, compact: true).offset(y: 9) }
@@ -157,7 +157,7 @@ private struct Tile<Icon: View, Actions: View>: View {
         .overlay(alignment: .leading) { if spot.lineBefore { UprightInsertionLine().offset(x: -3) } }
         .overlay(alignment: .trailing) { if spot.lineAfter { UprightInsertionLine().offset(x: 3) } }
         .contentShape(Rectangle())
-        .onTapGesture(perform: spot.open)
+        .onTapGesture { model.click(spot.item, otherwise: spot.open) }
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(spot.title)
         .contextMenu { actions }
@@ -165,12 +165,13 @@ private struct Tile<Icon: View, Actions: View>: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onDrop(of: [.plainText], delegate: SidebarDropDelegate(model: model, key: spot.key, length: width, across: true, answer: spot.drop))
         .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
-        .testID(spot.testID)
+        .testID(spot.testID, value: spot.isPicked ? "picked" : nil)
     }
 }
 
 private struct SlotBackground: View {
     let isCurrent: Bool
+    let isPicked: Bool
     let hovering: Bool
     @Environment(\.journal) private var journal
 
@@ -178,6 +179,8 @@ private struct SlotBackground: View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         if isCurrent {
             shape.fill(journal.card).shadow(color: .black.opacity(0.14), radius: 2.5, y: 1.5)
+        } else if isPicked {
+            PickedWash(cornerRadius: 12)
         } else if hovering {
             shape.fill(journal.ink.opacity(0.075))
         }

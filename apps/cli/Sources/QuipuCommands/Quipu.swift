@@ -8,7 +8,7 @@ public struct Quipu {
         public var status: Int32 = 0
     }
 
-    private static let commands: Set<String> = ["lists", "tasks", "show", "add", "done", "reopen", "edit", "move", "delete"]
+    private static let commands: Set<String> = ["lists", "groups", "tasks", "show", "add", "done", "reopen", "edit", "move", "delete"]
 
     private let home: URL
     private let input: () -> String
@@ -73,6 +73,7 @@ public struct Quipu {
           quipu tasks --search TEXT  tasks whose title, steps, note or tags contain TEXT, done ones too
           quipu show TASK...         tasks with their steps and notes
           quipu lists                lists, with how many tasks are open in each
+          quipu groups               groups, with their lists
 
         Change
           quipu add TEXT [--list LIST] [--my-day] [--important] [--due WHEN] [--remind WHEN]
@@ -85,7 +86,20 @@ public struct Quipu {
                              [--important|--not-important] [--my-day|--not-my-day]
           quipu move TASK... --to LIST
           quipu delete TASK...
-          quipu lists add NAME
+          quipu lists add NAME [--group GROUP]
+          quipu lists add - [--group GROUP]
+                                     one list for each line of standard input
+          quipu lists edit LIST... [--name TEXT] [--color COLOR] [--shape SHAPE]
+          quipu lists move LIST... --to GROUP|none
+                                     into a group, or out of their groups
+          quipu lists group LIST... --name NAME
+                                     a new group of these lists, where the first one was
+          quipu lists put-away LIST...
+                                     into Memories, the app's archive
+          quipu lists delete LIST... with their tasks
+          quipu groups edit GROUP... [--name TEXT] [--color COLOR] [--icon ICON]
+          quipu groups ungroup GROUP...
+                                     their lists stay where the group was
 
         Claude Code
           quipu skill                the skill that teaches Claude Code to use quipu
@@ -94,7 +108,12 @@ public struct Quipu {
         TASK is a task's id, or at least 4 characters from its start. In place of the ids, - reads them
         from standard input, the first word of each line, so one command's output can feed the next.
         A batch is checked first: if one id names no task, nothing changes.
-        LIST is a list's name or id; inbox is the list a task goes to when none is named.
+        LIST is a list's name or id; inbox is the list a task goes to when none is named. GROUP is a
+        group's name or id. Several LISTs or GROUPs, or - for their ids from standard input, change
+        together and are checked first, as tasks are; the inbox is built in and cannot be changed.
+        --name renames one at a time. COLOR is butter, pink, blue, sage or coral; SHAPE is circle,
+        square, heart, star or cloud; ICON is folder, briefcase, house, book, graduationCap, heart,
+        star, paperPlane, dumbbell, palette, music, cart, code, leaf, camera, gift, flag or sparkles.
         WHEN is a day, or a day and time, as the app's add field reads them: tomorrow, next friday,
         12/25, friday 3pm, 周五下午3点, 2026-12-25 or 2026-12-25 15:00. The TEXT of add is read the same
         way for its dates, times, repeats (every monday) and #tags.
