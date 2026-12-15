@@ -484,7 +484,7 @@ private struct DraftBlock: View {
             }
             if let list = draft.listID.flatMap({ model.store.state.lists[$0] }) {
                 HStack(spacing: 4) {
-                    StickerShape(kind: list.sticker.shape).fill(journal.sticker(list.sticker.color)).frame(width: 9, height: 9)
+                    StickerShape(kind: list.displaySticker.shape).fill(journal.sticker(list.displaySticker.color)).frame(width: 9, height: 9)
                     Text(list.displayTitle)
                 }
                 .marked(item.changed.contains(.list))

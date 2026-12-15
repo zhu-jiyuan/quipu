@@ -554,6 +554,13 @@ private func parse(_ text: String) -> TaskDraft {
         #expect(store.state.tasks[id] != nil)
     }
 
+    @Test func tasksShowsAsABuiltInWhateverItsStoredSticker() throws {
+        let store = try makeStore()
+        #expect(store.state.inbox?.displaySticker == Sticker(.circle, .sage))
+        let trip = store.createList(title: "Trip", sticker: Sticker(.heart, .pink))
+        #expect(store.state.lists[trip]?.displaySticker == Sticker(.heart, .pink))
+    }
+
     @Test func inboxCannotBeDeletedOrRenamed() throws {
         let store = try makeStore()
         let inbox = store.state.inbox!.id

@@ -37,7 +37,7 @@ struct Printer {
             return encode(lists.map { list in
                 [
                     "id": list.id, "title": list.title, "inbox": list.isInbox, "group": group(list) ?? NSNull(),
-                    "open": queries.count(.list(list.id)), "color": list.sticker.color.rawValue, "shape": list.sticker.shape.rawValue,
+                    "open": queries.count(.list(list.id)), "color": list.displaySticker.color.rawValue, "shape": list.displaySticker.shape.rawValue,
                 ] as [String: Any]
             })
         }

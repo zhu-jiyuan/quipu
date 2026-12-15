@@ -180,8 +180,10 @@ the sticker views in `Journal.swift`, not system colours. Draw on a sticker with
 A theme only changes the look: `sidebar = grid` (the Sticker Grid built-in) swaps the sidebar's rows for
 tiles, with the same actions and drops. In every theme a task is ticked with its list's sticker
 (`CompletionSticker`, an open one its dashed `StickerOutline`), and a list is made from the next list's
-sticker with a plus on it (`NewListSticker`). The line where the sidebar ends is the paper's margin line
-(`paper-margin-color`).
+sticker with a plus on it (`NewListSticker`). Tasks, the inbox, looks like a built-in, not by what it
+stores: every reader takes a list's sticker from `TaskList.displaySticker` (the inbox's is
+`TaskList.inboxSticker`, a sage circle), and where it is drawn as an icon it is `InboxSticker`, with a
+tray. The line where the sidebar ends is the paper's margin line (`paper-margin-color`).
 
 **Localization.** `L("English text")` in `L10n.swift`: English is the key, a Swift dictionary holds
 Simplified Chinese, chosen from the system language. New UI strings need a `chinese` entry.

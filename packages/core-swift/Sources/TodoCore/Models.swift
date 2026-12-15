@@ -192,6 +192,10 @@ public struct TaskList: Identifiable, Hashable, Codable, Sendable {
 
     public var isArchived: Bool { archivedAt != nil }
 
+    public static let inboxSticker = Sticker(.circle, .sage)
+
+    public var displaySticker: Sticker { isInbox ? Self.inboxSticker : sticker }
+
     public init(
         id: ID = newID(),
         title: String,

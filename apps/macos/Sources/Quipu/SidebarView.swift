@@ -118,9 +118,13 @@ struct SidebarView: View {
     }
 
     private func listRow(_ list: TaskList, in group: ListGroup? = nil, among order: [SidebarItem]) -> some View {
-        Row(model: model, spot: spot(list, in: group, among: order), tint: list.sticker.color, inGroup: group != nil) {
-            StickerView(shape: list.sticker.shape, color: journal.sticker(list.sticker.color), size: 18, tilt: stickerTilt(list.id))
-                .frame(width: 22, height: 22)
+        Row(model: model, spot: spot(list, in: group, among: order), tint: list.displaySticker.color, inGroup: group != nil) {
+            if list.isInbox {
+                InboxSticker(size: 22)
+            } else {
+                StickerView(shape: list.sticker.shape, color: journal.sticker(list.sticker.color), size: 18, tilt: stickerTilt(list.id))
+                    .frame(width: 22, height: 22)
+            }
         } actions: {
             listMenu(list)
         }

@@ -103,8 +103,12 @@ struct TaskPaneView: View {
             IconSticker(symbol: "magnifyingglass", color: .blue, size: 76, tilt: -8)
         } else if let smart = SmartList.of(container) {
             IconSticker(symbol: smart.icon, color: smart.color, size: 76, tilt: -8)
-        } else if case .list(let id) = container, let sticker = store.state.lists[id]?.sticker {
-            StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: 68, tilt: stickerTilt(id))
+        } else if case .list(let id) = container, let list = store.state.lists[id] {
+            if list.isInbox {
+                InboxSticker(size: 76, tilt: -8)
+            } else {
+                StickerView(shape: list.sticker.shape, color: journal.sticker(list.sticker.color), size: 68, tilt: stickerTilt(id))
+            }
         }
     }
 
@@ -258,9 +262,15 @@ private struct TaskHeader: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
-            if case .list(let id) = container, let sticker = store.state.lists[id]?.sticker {
-                StickerView(shape: sticker.shape, color: journal.sticker(sticker.color), size: 40, tilt: stickerTilt(id))
-                    .padding(.top, 2)
+            if case .list(let id) = container, let list = store.state.lists[id] {
+                Group {
+                    if list.isInbox {
+                        InboxSticker(size: 40)
+                    } else {
+                        StickerView(shape: list.sticker.shape, color: journal.sticker(list.sticker.color), size: 40, tilt: stickerTilt(id))
+                    }
+                }
+                .padding(.top, 2)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text(model.title(of: container))

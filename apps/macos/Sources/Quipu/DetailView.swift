@@ -54,7 +54,7 @@ struct DetailView: View {
     private var titleCard: some View {
         DetailCard {
             HStack(alignment: .top, spacing: 10) {
-                CompletionSticker(isCompleted: task.isCompleted, seed: task.id, sticker: model.store.state.lists[task.listID]?.sticker) {
+                CompletionSticker(isCompleted: task.isCompleted, seed: task.id, sticker: model.store.state.lists[task.listID]?.displaySticker) {
                     model.toggleCompleted([task.id])
                 }
                 CommitTextField(text: task.title, font: journal.title(21), strikethrough: task.isCompleted) {

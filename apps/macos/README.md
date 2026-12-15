@@ -71,7 +71,8 @@ time of their own, so they count with their task.
 
 Every list has a sticker, a shape in one of the five sticker colours; a group is a folder sticker in a
 colour with an icon on it. Tasks, the inbox that takes what is added without a list, is built in like
-the smart lists and sits with them: it cannot be changed, only hidden. The lists outside groups and the
+the smart lists and sits with them, a sage sticker with a tray on it: it cannot be changed, only hidden.
+Its tasks are ticked with that sticker. The lists outside groups and the
 groups share one order, which is yours: drag either anywhere. One rule per gesture:
 
 - Click a list to open it; click anywhere on a group's row to fold or unfold it.

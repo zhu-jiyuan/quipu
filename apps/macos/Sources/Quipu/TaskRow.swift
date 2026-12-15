@@ -14,7 +14,7 @@ struct TaskRow: View {
     var body: some View {
         let done = model.looksCompleted(task)
         HStack(spacing: 8) {
-            CompletionSticker(isCompleted: done, seed: task.id, sticker: store.state.lists[task.listID]?.sticker) {
+            CompletionSticker(isCompleted: done, seed: task.id, sticker: store.state.lists[task.listID]?.displaySticker) {
                 model.tickOff(task.id)
             }
             .testID("complete-\(task.title)")
@@ -78,7 +78,7 @@ struct TaskRow: View {
         var items: [AnyView] = []
         if showListName, let list = store.state.lists[task.listID] {
             items.append(AnyView(HStack(spacing: 4) {
-                StickerShape(kind: list.sticker.shape).fill(journal.sticker(list.sticker.color)).frame(width: 9, height: 9)
+                StickerShape(kind: list.displaySticker.shape).fill(journal.sticker(list.displaySticker.color)).frame(width: 9, height: 9)
                 Text(list.displayTitle)
             }))
         }

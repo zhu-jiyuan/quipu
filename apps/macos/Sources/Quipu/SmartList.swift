@@ -1,3 +1,4 @@
+import SwiftUI
 import TodoCore
 
 struct SmartList {
@@ -25,4 +26,13 @@ struct SmartList {
 
 extension TaskList {
     var displayTitle: String { isInbox ? L("Tasks") : title }
+}
+
+struct InboxSticker: View {
+    let size: CGFloat
+    var tilt = stickerTilt("tray", range: 5)
+
+    var body: some View {
+        IconSticker(symbol: "tray", color: TaskList.inboxSticker.color, size: size, tilt: tilt)
+    }
 }

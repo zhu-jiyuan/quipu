@@ -76,7 +76,7 @@ extension SidebarView {
         }
         if let inbox = store.state.inbox, queries.isVisible(.list(inbox.id)) {
             Tile(model: model, spot: spot(inbox, in: nil, among: []), isStamp: true, labelSize: labelSize) {
-                StickerView(shape: inbox.sticker.shape, color: journal.sticker(inbox.sticker.color), size: 28, tilt: stickerTilt(inbox.id, range: 4))
+                InboxSticker(size: 28)
             } actions: {
                 listMenu(inbox)
             }

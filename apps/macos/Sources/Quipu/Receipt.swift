@@ -170,7 +170,7 @@ struct RecapContent: Codable {
             return span <= 7 ? done.formatted(.dateTime.weekday(.abbreviated)) : done.formatted(.dateTime.month(.twoDigits).day(.twoDigits))
         }
         let item = { (task: TodoTask, why: String) in
-            Item(id: task.id, title: task.title, important: task.isImportant, stamp: stamp(task), reason: why, sticker: state.lists[task.listID]?.sticker)
+            Item(id: task.id, title: task.title, important: task.isImportant, stamp: stamp(task), reason: why, sticker: state.lists[task.listID]?.displaySticker)
         }
         let written = Dictionary((writing?.picks ?? []).map { ($0.taskID, $0.reason) }, uniquingKeysWith: { first, _ in first })
         if recap.tasks.count <= 8 {
@@ -186,7 +186,7 @@ struct RecapContent: Codable {
         everything = recap.tasks.map { item($0, "") }
 
         lists = recap.lists.prefix(5).compactMap { count in
-            state.lists[count.listID].map { ListLine(id: $0.id, title: $0.displayTitle, sticker: $0.sticker, count: count.count) }
+            state.lists[count.listID].map { ListLine(id: $0.id, title: $0.displayTitle, sticker: $0.displaySticker, count: count.count) }
         }
 
         if total > 0 {
