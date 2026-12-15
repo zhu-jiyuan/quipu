@@ -56,8 +56,9 @@ Tasks are named `<project>:<action>`. See each project's README for its own.
 ## Releases
 
 Pushing a tag such as `v1.2.0` builds the macOS app on GitHub Actions and publishes it as a GitHub
-Release ([.github/workflows/release.yml](.github/workflows/release.yml)). Released copies check that
-repository for updates and install them; [apps/macos/README.md](apps/macos/README.md) says how, and
+Release ([.github/workflows/release.yml](.github/workflows/release.yml)). Its notes are that version's
+section of [CHANGELOG.md](CHANGELOG.md), which has to be written first; Quipu shows them too when it
+finds the version. Released copies check that repository for updates and install them; [apps/macos/README.md](apps/macos/README.md) says how, and
 what to do the first time a downloaded copy is opened.
 
 ## Adding a platform

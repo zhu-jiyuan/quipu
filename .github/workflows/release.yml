@@ -17,6 +17,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Read the release notes
+        run: apps/macos/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+
       - name: Test the core
         working-directory: packages/core-swift
         run: swift test
@@ -43,4 +46,4 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "Quipu-${GITHUB_REF_NAME#v}.dmg" "Quipu-${GITHUB_REF_NAME#v}.zip" --title "Quipu ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" "Quipu-${GITHUB_REF_NAME#v}.dmg" "Quipu-${GITHUB_REF_NAME#v}.zip" --title "Quipu ${GITHUB_REF_NAME#v}" --notes-file notes.md --verify-tag

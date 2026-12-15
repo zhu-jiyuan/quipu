@@ -159,8 +159,10 @@ it in `mise.local.toml`. The server has a repository of its own, `quipu-server`.
 
 Pushing a tag such as `v1.2.0` runs `.github/workflows/release.yml` on a GitHub-hosted Mac: it runs
 the core's tests, builds the app with version 1.2.0 and the repository's name in its Info.plist, and
-publishes a GitHub Release with generated notes, `Quipu-1.2.0.dmg` to install from and
-`Quipu-1.2.0.zip`, which the app's own updates use. A tag is `v` and up to three numbers. The build is
+publishes a GitHub Release with `Quipu-1.2.0.dmg` to install from and `Quipu-1.2.0.zip`, which the
+app's own updates use. The release's notes, also shown on the update card, are the `## 1.2.0` section of
+[CHANGELOG.md](../../CHANGELOG.md), taken by `scripts/release-notes.sh`; a tag without one stops before
+anything is built. A tag is `v` and up to three numbers. The build is
 for Apple silicon only (macOS 14 or later), signed ad hoc and not notarized.
 
 Because Apple has not checked it, macOS refuses a copy that a browser downloaded the first time it is
