@@ -1,21 +1,13 @@
 # What was learned from the original
 
-Target: Microsoft To Do for Mac 2.177, the copy in `/Applications`, examined statically with
-[REA](https://github.com/morluto/rea) 6.8.0 and plist/strings tools. The app was never launched and its
-account data was never read. No Microsoft code, images, sounds or string tables were copied. This
-repository records facts about behaviour and is written from scratch.
+Target: Microsoft To Do for Mac 2.177, the copy in `/Applications`, examined statically: the class,
+property and selector names of the app and `WLCore`, its interface files (main menu key equivalents and
+actions, settings screens) and its `Localizable.strings` (the feature list, as worded in the UI). The
+app was never launched and its account data was never read. No Microsoft code, images, sounds or string
+tables were copied. This repository records facts about behaviour and is written from scratch.
 
-Recognised limits: REA's disassembly needs Hopper, Ghidra or IDA, none of which is installed, so these
-findings come from metadata rather than function bodies. Where metadata says that something exists but
-not exactly how it works, the behaviour here is a judgement call, marked below.
-
-## Method
-
-| REA command | What it gave |
-| --- | --- |
-| `inspect-native-dispatch-metadata` | Class, property and selector names for the app and `WLCore` |
-| `decode-interface-builder` | Main menu key equivalents and actions, settings screens |
-| `plutil` on `Localizable.strings` | The feature list, as worded in the UI |
+These findings come from metadata rather than function bodies. Where metadata says that something
+exists but not exactly how it works, the behaviour here is a judgement call, marked below.
 
 ## Findings and how they were used
 

@@ -31,15 +31,15 @@ apps/macos            Native macOS app
 apps/cli              The quipu command, and its Claude Code skill
 packages/core-swift   Logic shared by Swift apps: no UI, unit tested
 docs/                 How the original's behaviour was worked out
-mise.toml             Tools and every task
+mise.toml             Every task
 ```
 
 ## Start
 
-[mise](https://mise.jdx.dev) supplies the tools and tasks.
+[mise](https://mise.jdx.dev) runs the tasks, with Xcode's toolchain.
 
 ```sh
-mise trust && mise install
+mise trust
 mise run macos:run
 ```
 
@@ -49,7 +49,6 @@ mise run macos:run
 | `mise run build` | Builds every app |
 | `mise run test` | Runs every unit test suite |
 | `mise run clean` | Removes build caches and test output in every project |
-| `mise run rea -- <command>` | Runs the REA CLI through `pnpm dlx` |
 
 Tasks are named `<project>:<action>`. See each project's README for its own.
 

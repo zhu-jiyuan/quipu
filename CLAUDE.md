@@ -18,9 +18,9 @@ The repo is a colocated jj + git repository (`.jj/` present, git HEAD is detache
 
 ## Commands
 
-All tooling runs through mise (`mise trust && mise install` once). `mise.toml` sets `DEVELOPER_DIR` to
-Xcode, because SwiftUI macros need Xcode's toolchain, not the Command Line Tools. Running `swift` directly
-outside mise may fail for that reason.
+All tooling runs through mise (`mise trust` once). `mise.toml` sets `DEVELOPER_DIR` to Xcode, because
+SwiftUI macros need Xcode's toolchain, not the Command Line Tools. Running `swift` directly outside mise
+may fail for that reason.
 
 | Command | Purpose |
 | --- | --- |
