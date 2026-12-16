@@ -153,11 +153,13 @@ struct DetailView: View {
             } label: {
                 Image(systemName: "sidebar.right")
             }
+            .buttonStyle(FooterButtonStyle(hover: journal.ink))
             .help(L("Hide detail view"))
             .testID("detail-hide")
             Spacer()
             Text(footerText)
                 .font(journal.small)
+                .foregroundStyle(journal.muted)
                 .lineLimit(1)
             Spacer()
             Button {
@@ -165,12 +167,11 @@ struct DetailView: View {
             } label: {
                 Image(systemName: "trash")
             }
+            .buttonStyle(FooterButtonStyle(hover: journal.alert))
             .help(L("Delete task"))
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(journal.muted)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
         .overlay(alignment: .top) { Rectangle().fill(journal.line).frame(height: 1) }
     }
 
@@ -179,6 +180,33 @@ struct DetailView: View {
             return L("Completed %@", completed.formatted(date: .abbreviated, time: .omitted))
         }
         return L("Created %@", task.createdAt.formatted(date: .abbreviated, time: .omitted))
+    }
+}
+
+private struct FooterButtonStyle: ButtonStyle {
+    let hover: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        FooterButton(configuration: configuration, hover: hover)
+    }
+}
+
+private struct FooterButton: View {
+    let configuration: ButtonStyle.Configuration
+    let hover: Color
+    @State private var hovering = false
+    @Environment(\.journal) private var journal
+
+    var body: some View {
+        configuration.label
+            .foregroundStyle(hovering ? hover : journal.muted)
+            .frame(width: 26, height: 26)
+            .background { if hovering { RoundedRectangle(cornerRadius: 7).fill(journal.ink.opacity(0.075)) } }
+            .contentShape(Rectangle())
+            .scaleEffect(configuration.isPressed ? 0.86 : 1)
+            .onHover { hovering = $0 }
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: hovering)
+            .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }
 
