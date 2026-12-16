@@ -19,7 +19,13 @@ final class AppModel {
     var selectedTasks: Set<ID> = []
     var search = ""
     var showSuggestions = false
-    var showSidebar = true
+    var showSidebar = true {
+        didSet { if showSidebar != oldValue { panes.showSidebar(showSidebar, at: contentWidth, beside: rightPane) } }
+    }
+    var panes = PaneLayout()
+    @ObservationIgnored private var contentWidth: CGFloat = 0
+    @ObservationIgnored private var windowResizes = 0
+    @ObservationIgnored private var shiftedLeft: CGFloat = 0
     var showMemories = false
     var shownMemory: Memory?
     var stayInFront = false {
@@ -27,7 +33,7 @@ final class AppModel {
     }
 
     var focusAddTask = 0
-    var focusSearch = 0
+    var wantsSearch = false
 
     var editing: SidebarItem? {
         didSet { if editing != made { made = nil } }
@@ -95,13 +101,69 @@ final class AppModel {
         return store.state.tasks[id]
     }
 
+    var showsSuggestions: Bool {
+        showSuggestions && selection == .myDay && !isSearching
+    }
+
+    var rightPane: RightPane? {
+        if detailTask != nil { return .detail }
+        return showsSuggestions ? .suggestions : nil
+    }
+
+    var sidebarDocked: Bool {
+        showSidebar && !panes.sidebarFolded
+    }
+
+    func contentResized(from old: CGFloat, to new: CGFloat) {
+        contentWidth = new
+        guard windowResizes == 0 else { return }
+        shiftedLeft = 0
+        if panes.closesRight(resizingFrom: old, to: new, right: rightPane, sidebar: showSidebar) {
+            selectedTasks = []
+            showSuggestions = false
+        }
+    }
+
+    func rightPaneChanged(from old: RightPane?, to new: RightPane?) {
+        let width: CGFloat?
+        if let new {
+            width = panes.widthShowing(new, replacing: old, at: contentWidth, sidebar: showSidebar)
+        } else {
+            width = panes.widthClosingRight(at: contentWidth, sidebar: showSidebar)
+        }
+        if let width { resizeWindow(toContentWidth: width) }
+    }
+
+    func toggleSidebar() {
+        if sidebarDocked {
+            showSidebar = false
+        } else if showSidebar {
+            panes.drawerOpen.toggle()
+        } else {
+            showSidebar = true
+        }
+    }
+
+    func revealSidebar() {
+        if !showSidebar {
+            showSidebar = true
+        } else if panes.sidebarFolded {
+            panes.drawerOpen = true
+        }
+    }
+
+    func find() {
+        if !sidebarDocked { panes.drawerOpen = true }
+        wantsSearch = true
+    }
+
     func title(of container: Container) -> String {
         if case .list(let id) = container { return store.state.lists[id]?.displayTitle ?? "" }
         return SmartList.of(container)?.title ?? ""
     }
 
     func newList(group: ID? = nil) {
-        showSidebar = true
+        revealSidebar()
         if let group { store.setGroupExpanded(group, true) }
         let id = store.createList(title: L("Untitled list"), group: group)
         open(.list(id))
@@ -110,20 +172,20 @@ final class AppModel {
     }
 
     func newGroup() {
-        showSidebar = true
+        revealSidebar()
         let id = store.createGroup(name: L("Untitled group"))
         made = .group(id)
         editing = .group(id)
     }
 
     func edit(_ item: SidebarItem) {
-        showSidebar = true
+        revealSidebar()
         restyling = []
         editing = item
     }
 
     func restyle(_ ids: [ID], at anchor: ID) {
-        showSidebar = true
+        revealSidebar()
         restyling = ids
         editing = .list(anchor)
     }
@@ -219,6 +281,7 @@ final class AppModel {
 
     func drop(_ dragged: Dragged, on drop: SidebarDrop) {
         dragging = nil
+        panes.drawerOpen = false
         switch (drop, dragged) {
         case (.ontoList(let container), .tasks(let ids)):
             let done = queries.count(.completed)
@@ -371,13 +434,33 @@ final class AppModel {
     }
 
     func setMinified(_ minified: Bool) {
-        showSidebar = !minified
+        if !minified { showSidebar = true }
         guard let window = mainWindow else { return }
         var frame = window.frame
         let size = minified ? NSSize(width: 420, height: 640) : NSSize(width: 1100, height: 720)
         frame.origin.y += frame.height - size.height
         frame.size = size
         window.setFrame(frame, display: true, animate: true)
+    }
+
+    private func resizeWindow(toContentWidth width: CGFloat) {
+        guard let window = mainWindow, !window.styleMask.contains(.fullScreen) else { return }
+        var frame = window.frame
+        frame.size.width += width - contentWidth
+        frame.origin.x += shiftedLeft
+        shiftedLeft = 0
+        if let screen = window.screen?.visibleFrame, frame.maxX > screen.maxX {
+            shiftedLeft = max(0, min(frame.maxX - screen.maxX, frame.minX - screen.minX))
+            frame.origin.x -= shiftedLeft
+        }
+        windowResizes += 1
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.38
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
+            window.animator().setFrame(frame, display: true)
+        } completionHandler: { [weak self] in
+            self?.windowResizes -= 1
+        }
     }
 
     func bringToFront() {

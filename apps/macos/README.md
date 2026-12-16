@@ -117,6 +117,15 @@ sidebar.
 A task is ticked with its list's sticker: an open task shows the sticker's dashed outline, a done one
 the sticker itself with a check on it. A step keeps a circle.
 
+## A narrow window
+
+The window narrows to one task list, 360 wide, and nothing in it is ever cut. Dragging it narrower folds
+the sidebar first, then closes the detail or the suggestions; widening brings the sidebar back once it
+fits. A task opened where there is no room slides its detail in beside the list, never over it: the
+sidebar makes way, and below 690 the window widens just enough, giving the width back when the detail
+closes. A folded or hidden sidebar leaves a sticker beside the traffic lights: it, ⌃⌘S or ⌘F slides the
+sidebar out as a drawer, and so does holding a dragged task on it. ⌘2 shrinks the window to one list.
+
 ## Themes
 
 The look comes from plain files in the data directory, in [Ghostty](https://ghostty.org)'s syntax.
@@ -224,6 +233,7 @@ it is given another: `open -n build/Quipu.app --args --data-dir "$PWD/build/demo
 ```
 Sources/Quipu
   App, ContentView      Where the app is put together; the window's three panes
+  PaneLayout            Which panes the window's width holds: what folds, what closes, when it widens
   AppCommands           The menu bar
   AppModel              Selection and focus on top of the store
   TaskField             The add field, which tints the words the date parser read

@@ -92,7 +92,7 @@ struct QuipuApp: App {
         Window("Quipu", id: AppModel.windowID) {
             ContentView(model: model, services: services)
                 .journal(themes.journal)
-                .frame(minWidth: 420, minHeight: 420)
+                .frame(minWidth: PaneLayout.listWidth, minHeight: 420)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1100, height: 720)

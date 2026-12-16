@@ -63,6 +63,7 @@ final class SelfTest {
             "sidebar-search": sidebarClearsSearch,
             "persistence": persistence,
             "appearance": appearance,
+            "narrow-window": narrowWindow,
             "sticker-grid": stickerGrid,
             "update-check": updateCheck,
             "update-install": updateInstall,
@@ -101,6 +102,7 @@ final class SelfTest {
         model.updater?.dismiss()
         model.cloud?.signOut()
         model.showMemories = false
+        model.panes = PaneLayout()
         model.showSuggestions = false
         model.showSidebar = true
         model.search = ""

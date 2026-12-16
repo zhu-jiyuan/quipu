@@ -93,6 +93,31 @@ struct SidebarDropDelegate: DropDelegate {
     }
 }
 
+struct DrawerSpring: DropDelegate {
+    let model: AppModel
+
+    func validateDrop(info: DropInfo) -> Bool {
+        info.hasItemsConforming(to: [.plainText])
+    }
+
+    func dropEntered(info: DropInfo) {
+        model.springOpen?.cancel()
+        model.springOpen = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            model.panes.drawerOpen = true
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        model.springOpen?.cancel()
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        false
+    }
+}
+
 struct DropHint: View {
     let text: String
     var compact = false

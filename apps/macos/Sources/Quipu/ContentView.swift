@@ -1,39 +1,58 @@
 import SwiftUI
 import TodoCore
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Bindable var model: AppModel
     let services: QuipuApp.Services
     @Environment(\.journal) private var journal
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var width = CGFloat.infinity
 
-    @State private var sidebarWidth: CGFloat = 270
-    @State private var detailWidth: CGFloat = 330
-    @State private var suggestionsWidth: CGFloat = 300
-
-    private var showingSuggestions: Bool {
-        model.showSuggestions && model.selection == .myDay && !model.isSearching
-    }
+    private var panes: PaneLayout { model.panes }
 
     var body: some View {
+        let right = model.rightPane
+        let sidebar = model.sidebarDocked && panes.sidebarFits(width, beside: right)
+        let slide = reduceMotion ? nil : PaneLayout.animation
         HStack(spacing: 0) {
-            if model.showSidebar {
-                SidebarView(model: model)
-                    .frame(width: sidebarWidth)
-                PaneDivider(width: $sidebarWidth, range: 200...420, growsToRight: true, margin: journal.theme.paperMarginColor)
+            if sidebar {
+                Group {
+                    SidebarView(model: model)
+                        .frame(width: panes.sidebarWidth)
+                    PaneDivider(
+                        width: $model.panes.sidebarWidth, range: range(200...420, beside: panes.span(right) + 1.5),
+                        growsToRight: true, margin: journal.theme.paperMarginColor
+                    )
+                }
+                .transition(.move(edge: .leading))
             }
             TaskPaneView(model: model)
-                .frame(minWidth: 320, maxWidth: .infinity)
-            if let task = model.detailTask {
-                PaneDivider(width: $detailWidth, range: 280...480, growsToRight: false)
-                DetailView(model: model, task: task)
-                    .id(task.id)
-                    .frame(width: detailWidth)
-            } else if showingSuggestions {
-                PaneDivider(width: $suggestionsWidth, range: 260...460, growsToRight: false)
-                SuggestionsView(model: model)
-                    .frame(width: suggestionsWidth)
+                .frame(minWidth: PaneLayout.listWidth, maxWidth: .infinity)
+            Group {
+                if let task = model.detailTask {
+                    PaneDivider(width: $model.panes.detailWidth, range: range(280...480, beside: besideRight(sidebar)), growsToRight: false)
+                    DetailView(model: model, task: task)
+                        .id(task.id)
+                        .frame(width: panes.detailWidth)
+                } else if model.showsSuggestions {
+                    PaneDivider(width: $model.panes.suggestionsWidth, range: range(260...460, beside: besideRight(sidebar)), growsToRight: false)
+                    SuggestionsView(model: model)
+                        .frame(width: panes.suggestionsWidth)
+                }
             }
+            .transition(.move(edge: .trailing))
         }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .overlay(alignment: .topLeading) { if !sidebar { drawer } }
+        .overlay(alignment: .topLeading) { if !sidebar { foldButton } }
+        .animation(slide, value: sidebar)
+        .animation(slide, value: right)
+        .animation(slide, value: panes.drawerOpen)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onChange(of: width) { old, new in model.contentResized(from: old, to: new) }
+        .onChange(of: right) { old, new in model.rightPaneChanged(from: old, to: new) }
         .ignoresSafeArea()
         .background(PaperBackground())
         .overlay(alignment: .bottom) { errorBanner }
@@ -56,6 +75,55 @@ struct ContentView: View {
             SelfTest.runIfRequested(model: model, quickAdd: services.quickAdd)
             #endif
         }
+    }
+
+    private func besideRight(_ sidebar: Bool) -> CGFloat {
+        (sidebar ? panes.sidebarSpan : 0) + 1
+    }
+
+    private func range(_ allowed: ClosedRange<CGFloat>, beside others: CGFloat) -> ClosedRange<CGFloat> {
+        allowed.lowerBound...max(allowed.lowerBound, min(allowed.upperBound, width - PaneLayout.listWidth - others))
+    }
+
+    private var drawer: some View {
+        ZStack(alignment: .leading) {
+            if panes.drawerOpen {
+                Button { model.panes.drawerOpen = false } label: {
+                    journal.ink.opacity(0.12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Hide sidebar"))
+                .transition(.opacity)
+                .testID("sidebar-scrim")
+                SidebarView(model: model) { model.panes.drawerOpen = false }
+                    .frame(width: min(panes.sidebarWidth, width - 40))
+                    .frame(maxHeight: .infinity)
+                    .background(PaperBackground())
+                    .overlay(alignment: .trailing) { PaneLine(margin: journal.theme.paperMarginColor) }
+                    .shadow(color: .black.opacity(0.24), radius: 14, x: 10)
+                    .onExitCommand { model.panes.drawerOpen = false }
+                    .transition(.move(edge: .leading))
+                    .testID("sidebar-drawer")
+            }
+        }
+    }
+
+    private var foldButton: some View {
+        Button(action: model.toggleSidebar) {
+            IconSticker(symbol: "sidebar.left", color: .sage, size: 22, tilt: -6)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+        .help(L("Show sidebar (⌃⌘S)"))
+        .accessibilityLabel(L("Show sidebar"))
+        .onDrop(of: [.plainText], delegate: DrawerSpring(model: model))
+        .testID("sidebar-fold")
+        .padding(.leading, 74)
+        .transition(.asymmetric(
+            insertion: .scale(scale: 0.5).combined(with: .opacity).animation(.spring(response: 0.32, dampingFraction: 0.62)),
+            removal: .opacity
+        ))
     }
 
     private var showsUpdate: Binding<Bool> {
@@ -128,10 +196,9 @@ private struct PaneDivider: View {
     let growsToRight: Bool
     var margin: RGB?
     @State private var startWidth: CGFloat?
-    @Environment(\.journal) private var journal
 
     var body: some View {
-        line
+        PaneLine(margin: margin)
             .overlay {
                 Color.clear
                     .frame(width: 8)
@@ -145,14 +212,19 @@ private struct PaneDivider: View {
                                 let start = startWidth ?? width
                                 startWidth = start
                                 let delta = growsToRight ? value.translation.width : -value.translation.width
-                                width = min(max(start + delta, range.lowerBound), range.upperBound)
+                                width = min(max(start + delta, range.lowerBound), range.upperBound).rounded(.down)
                             }
                             .onEnded { _ in startWidth = nil }
                     )
             }
     }
+}
 
-    @ViewBuilder private var line: some View {
+private struct PaneLine: View {
+    let margin: RGB?
+    @Environment(\.journal) private var journal
+
+    var body: some View {
         if let margin {
             Rectangle().fill(Color(margin)).frame(width: 1.5)
         } else {

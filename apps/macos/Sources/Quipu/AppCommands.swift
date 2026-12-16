@@ -51,7 +51,7 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut(.delete)
             Divider()
-            Button(L("Find")) { model.focusSearch += 1 }
+            Button(L("Find")) { model.find() }
                 .keyboardShortcut("f")
         }
         CommandMenu(L("Task")) {
@@ -84,7 +84,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("p")
         }
         CommandGroup(replacing: .sidebar) {
-            Button(L("Toggle Sidebar")) { model.showSidebar.toggle() }
+            Button(L("Toggle Sidebar"), action: model.toggleSidebar)
                 .keyboardShortcut("s", modifiers: [.command, .control])
         }
         CommandGroup(before: .windowSize) {

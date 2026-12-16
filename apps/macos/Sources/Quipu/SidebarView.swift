@@ -20,6 +20,7 @@ struct SidebarSpot {
 
 struct SidebarView: View {
     @Bindable var model: AppModel
+    var picked: () -> Void = {}
     @FocusState private var searchFocused: Bool
     @FocusState private var rowsFocused: Bool
     @State private var scrollHeight: CGFloat = 0
@@ -65,7 +66,11 @@ struct SidebarView: View {
                 .padding(.bottom, AddTaskBar.bottomPadding)
         }
         .padding(.top, Self.trafficLightsHeight)
-        .onChange(of: model.focusSearch) { searchFocused = true }
+        .onChange(of: model.wantsSearch, initial: true) {
+            guard model.wantsSearch else { return }
+            model.wantsSearch = false
+            searchFocused = true
+        }
     }
 
     @ViewBuilder private var rows: some View {
@@ -143,6 +148,7 @@ struct SidebarView: View {
             open: {
                 model.open(container)
                 rowsFocused = true
+                picked()
             }
         )
     }

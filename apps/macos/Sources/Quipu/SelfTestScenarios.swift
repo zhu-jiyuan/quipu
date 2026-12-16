@@ -436,6 +436,7 @@ extension SelfTest {
         check("title edit commits on Return", store.state.tasks[id]?.title == "Buy oat milk")
 
         await ui.click("detail-hide")
+        await ui.pause(0.3)
         check("hide button closes the detail pane", !ui.exists("detail-pane"))
     }
 
@@ -825,6 +826,7 @@ extension SelfTest {
         await ui.click("suggest-add-\(suggestion.title)")
         check("+ moves the suggestion into My Day", store.state.tasks[suggestion.id]?.committedDay == store.today)
         await ui.click("toggle-suggestions")
+        await ui.pause(0.3)
         check("suggestions pane closes", !ui.exists("suggestions-pane"))
     }
 
@@ -901,6 +903,121 @@ extension SelfTest {
         await ui.pause(0.8)
         check("minified view hides the sidebar", !ui.exists("new-list"))
         await ui.snapshot("10-minified")
+    }
+
+    func narrowWindow() async {
+        func resize(_ width: CGFloat) async {
+            ui.window.setContentSize(NSSize(width: width, height: 760))
+            await ui.pause(0.6)
+        }
+        var sidebarDocked: Bool { ui.exists("sidebar-myDay") && !ui.exists("sidebar-drawer") }
+        let title = "Water the plants"
+        store.addTask(title: title, to: .myDay)
+        store.addTask(title: "Call the bank", to: .myDay)
+        await ui.pause(0.6)
+        guard let id = task(titled: title)?.id else { return check("the task was added", false) }
+
+        check("the window narrows to one task list: \(ui.window.contentMinSize.width)", ui.window.contentMinSize.width == 360)
+        let line = NSPoint(x: model.panes.sidebarWidth + 0.75, y: 380)
+        await ui.marquee(from: line, to: NSPoint(x: line.x + 13.4, y: line.y))
+        check("dragging the margin line leaves the sidebar on a whole point: \(model.panes.sidebarWidth)", model.panes.sidebarWidth == 283)
+        model.panes.sidebarWidth = 270
+        await resize(1100)
+        await ui.click("task-title-\(title)")
+        check("three panes side by side at 1100", sidebarDocked && ui.exists("detail-pane") && !ui.exists("sidebar-fold"))
+        await ui.snapshot("narrow-1-three-panes")
+
+        await resize(740)
+        check("narrowing folds the sidebar first and keeps the detail", !sidebarDocked && ui.exists("detail-pane") && ui.exists("sidebar-fold"))
+        await ui.snapshot("narrow-2-list-and-detail")
+
+        await resize(680)
+        check("below list plus detail the detail closes", !ui.exists("detail-pane") && model.selectedTasks.isEmpty)
+        check("and the sidebar stays folded while narrowing", !sidebarDocked)
+
+        await resize(740)
+        check("widening brings the sidebar back", sidebarDocked && !ui.exists("sidebar-fold"))
+        await ui.snapshot("narrow-3-sidebar-and-list")
+
+        await ui.click("task-title-\(title)")
+        await ui.pause(0.3)
+        check("a task opened where three panes do not fit folds the sidebar", !sidebarDocked && ui.exists("detail-pane") && ui.window.frame.width == 740)
+        await ui.click("detail-hide")
+        await ui.pause(0.3)
+        check("closing it brings the sidebar back", sidebarDocked)
+
+        await resize(560)
+        check("at 560 only the task list is left", !sidebarDocked && ui.exists("task-list"))
+        await ui.snapshot("narrow-4-one-list")
+        await resize(360)
+        let done = ui.frame(of: "progress-done")?.height ?? 0
+        check("at the narrowest the progress stays on one line: \(done)", done > 0 && done < 20)
+        await ui.snapshot("narrow-8-narrowest")
+        await resize(560)
+
+        await ui.click("task-title-\(title)")
+        await ui.pause(0.4)
+        check("a detail that does not fit widens the window to list plus detail: \(ui.window.frame.width)", abs(ui.window.frame.width - 691) < 1)
+        if let list = ui.frame(of: "task-list"), let detail = ui.frame(of: "detail-pane") {
+            check("the detail sits beside the list, never over it", list.maxX <= detail.minX + 1)
+        } else {
+            check("the list and the detail both show", false)
+        }
+        await ui.snapshot("narrow-5-widened-for-detail")
+        await ui.click("detail-hide")
+        await ui.pause(0.4)
+        check("closing the detail gives the width back: \(ui.window.frame.width)", abs(ui.window.frame.width - 560) < 1)
+        await ui.click("toggle-suggestions")
+        await ui.pause(0.4)
+        check("suggestions widen it the same way: \(ui.window.frame.width)", abs(ui.window.frame.width - 661) < 1 && ui.exists("suggestions-pane"))
+        await ui.snapshot("narrow-7-suggestions")
+        await ui.click("toggle-suggestions")
+        await ui.pause(0.4)
+        check("and give it back: \(ui.window.frame.width)", abs(ui.window.frame.width - 560) < 1)
+
+        await resize(500)
+        await ui.click("sidebar-fold")
+        check("the button beside the traffic lights opens the sidebar as a drawer", ui.exists("sidebar-drawer"))
+        await ui.snapshot("narrow-6-drawer")
+        await ui.click("sidebar-important")
+        await ui.pause(0.3)
+        check("picking a list closes the drawer", model.selection == .important && !ui.exists("sidebar-drawer"))
+
+        model.open(.myDay)
+        await ui.pause()
+        _ = await ui.drag(.tasks([id]), onto: "sidebar-fold", hover: 0.9)
+        check("holding a dragged task on the button opens the drawer", ui.exists("sidebar-drawer"))
+        let moved = await ui.drag(.tasks([id]), onto: "sidebar-list-Work")
+        check("the task drops into a list there", moved && store.state.tasks[id]?.listID == list(titled: "Work")?.id)
+        await ui.pause(0.6)
+        check("and the drawer closes", !ui.exists("sidebar-drawer"))
+
+        await ui.menuKey("f")
+        await ui.type("plants")
+        check("⌘F opens the drawer with the cursor in search", ui.exists("sidebar-drawer") && model.search == "plants")
+        await ui.click(at: NSPoint(x: 420, y: 380))
+        await ui.pause(0.3)
+        check("a click beside the drawer closes it", !ui.exists("sidebar-drawer"))
+        model.search = ""
+
+        await ui.menuCommand(L("Toggle Sidebar"))
+        check("Toggle Sidebar opens the drawer while the sidebar is folded", ui.exists("sidebar-drawer"))
+        await ui.menuCommand(L("Toggle Sidebar"))
+        await ui.pause(0.3)
+        check("and closes it", !ui.exists("sidebar-drawer"))
+
+        await resize(1100)
+        await ui.menuCommand(L("Toggle Sidebar"))
+        await ui.pause(0.3)
+        check("a sidebar hidden by hand leaves the button beside the traffic lights", !sidebarDocked && ui.exists("sidebar-fold"))
+        await resize(700)
+        await ui.click("task-title-\(title)")
+        await ui.pause(0.3)
+        check("with it hidden, list and detail sit side by side from 690", ui.exists("detail-pane") && ui.window.frame.width == 700)
+        await ui.click("sidebar-fold")
+        await ui.pause(0.3)
+        check("the button shows it again, as a drawer where it does not fit", ui.exists("sidebar-drawer"))
+        await ui.pause(0.4)
     }
 
     func stickerGrid() async {

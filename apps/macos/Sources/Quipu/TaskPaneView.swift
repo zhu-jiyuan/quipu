@@ -280,7 +280,7 @@ private struct TaskHeader: View {
                 WavyLine()
                     .stroke(journal.inkBlue, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .frame(width: 130, height: 7)
-                if container == .myDay, !model.showSidebar {
+                if container == .myDay, !model.sidebarDocked {
                     let date = model.currentDay.date(calendar: store.calendar, hour: 12)
                     Text(date.formatted(.dateTime.month(.abbreviated).day().weekday(.wide)))
                         .font(.system(size: 12))
@@ -296,6 +296,7 @@ private struct TaskHeader: View {
                 .padding(.top, 4)
                 sortIndicator
             }
+            .layoutPriority(1)
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 if container == .planned { plannedFilter }

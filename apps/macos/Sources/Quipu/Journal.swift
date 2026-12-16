@@ -351,21 +351,31 @@ struct ProgressDots: View {
     @Environment(\.journal) private var journal
 
     var body: some View {
-        HStack(spacing: 5) {
+        ViewThatFits(in: .horizontal) {
             if total <= 14 {
-                ForEach(0..<total, id: \.self) { index in
-                    if index < done {
-                        Circle().fill(journal.sticker(.sage)).frame(width: 10, height: 10)
-                    } else {
-                        Circle().strokeBorder(journal.muted, lineWidth: 1.3).frame(width: 10, height: 10)
+                HStack(spacing: 9) {
+                    HStack(spacing: 5) {
+                        ForEach(0..<total, id: \.self) { index in
+                            if index < done {
+                                Circle().fill(journal.sticker(.sage)).frame(width: 10, height: 10)
+                            } else {
+                                Circle().strokeBorder(journal.muted, lineWidth: 1.3).frame(width: 10, height: 10)
+                            }
+                        }
                     }
+                    label
                 }
             }
-            Text(L("Done %d/%d", done, total))
-                .font(journal.small)
-                .foregroundStyle(journal.muted)
-                .padding(.leading, 4)
+            label
         }
+    }
+
+    private var label: some View {
+        Text(L("Done %d/%d", done, total))
+            .font(journal.small)
+            .foregroundStyle(journal.muted)
+            .lineLimit(1)
+            .testID("progress-done")
     }
 }
 
