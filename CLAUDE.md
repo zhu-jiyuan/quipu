@@ -99,8 +99,9 @@ store). Tests pin a fixed date and UTC calendar.
 
 **macOS app.** `AppModel` holds view state (selection, selected tasks, search, focus counters) on top of
 the store and bumps `currentDay` on day change/wake so date-derived UI refreshes. What is not view state
-has a type of its own that the model only holds: `OpenAIDrafter` (the AI requests), `AttachmentFiles`
-(the copies of attached files), `Updater` (updates), `Cloud` (the account and when to sync). `QuipuApp` (App.swift) puts the app together; its `Services` hold the
+has a type of its own that the model only holds: `Drafter` (what is asked of AI, and of whom),
+`AttachmentFiles` (the copies of attached files), `Updater` (updates), `Cloud` (the account, when to
+sync and the server's AI). `QuipuApp` (App.swift) puts the app together; its `Services` hold the
 reminders (Reminders.swift), the global ⌃⌥Space quick add (QuickAdd.swift) and the Dock badge, and
 `ContentView` calls `services.sync()` when the document, the badge setting or the day changes. The menu
 bar's commands are in AppCommands.swift. Whatever brings a window forward goes through the `Stage`
@@ -113,10 +114,13 @@ detail came from (`spans`), so the field can tint those words and a chip's ✕ c
 update check, below, sends nothing of theirs): `DraftingPrompt` (core, tested)
 holds the instructions, the JSON Schema, the reading of the answer and `answer(_:)`, which writes
 drafts back as the model's own answer so a change can be asked for as a follow-up turn.
-`OpenAIDrafter` (app, `model.drafter`) sends it, only when asked and only with a key (settings, else
-`OPENAI_API_KEY`), and lists the models Settings offers. Models that do not reason refuse
-`reasoning.effort`; the drafter then asks again without it. `RecapPrompt` (core) does the same for a
-recap's words, sending every task of the period in full; `drafter.writeRecap` keeps answers per input.
+`Drafter` (app, `model.drafter`) sends it, only when asked, and picks whom to ask: with a key (settings,
+else `OPENAI_API_KEY`) OpenAI directly, through `OpenAI` (OpenAI.swift), which also lists the models
+Settings offers; without one, signed in to an account with a plan, the sync server, through
+`cloud.ask`; otherwise nobody, and there is no AI button. A request with a key that fails is shown and
+never goes to the server instead. Models that do not reason refuse `reasoning.effort`; `OpenAI` then
+asks again without it. `RecapPrompt` (core) does the same for a recap's words, sending every task of
+the period in full; `drafter.writeRecap` keeps answers per input, whoever gave them.
 In `DraftCard.swift`, `Drafting` keeps each AI answer as a version (undo, the source text for the stale
 warning) and `DraftItem.marked` tints what a change touched. `store.addTasks` adds any number of drafts
 as one undo step.
@@ -162,9 +166,15 @@ default when decoded, since rows written before it lack it; an id made from anot
 (Cloud.swift, `model.cloud`) keeps the account in `account.json` in the data directory, signs in
 through the browser (`GitHubSignIn`: PKCE and a listener on a loopback port; the server changes the
 code for a session) and syncs within two seconds of a change, when the app comes forward and every
-30 s. Only a build that knows a server has one: `QuipuSyncServer` in Info.plist, written by
-`build-app.sh` from `QUIPU_SYNC_SERVER`, or that variable in the environment of a debug build. Its
-transport and browser are injected in `QuipuApp`; the self-test gives it a `FakeCloud` (SelfTest.swift).
+30 s. Each answer also says what the account has (`SyncAnswer.account`: its plan and this month's AI
+usage; none from a server older than that), which `SyncEngine.account` and then `Cloud` keep in memory
+only. On a plan, `cloud.ask` puts the drafter's question to the server, which asks OpenAI itself: POST
+`/ai`, then GET `/ai/{id}` while it answers 202, all within the time the drafter allows; a question
+given up on (cancelled, out of time, failed) gets a DELETE, an answer brings the next sync forward so
+the usage shown is fresh, a 401 ends the session as from `/sync` and a 403 drops the plan. Only a
+build that knows a server has one: `QuipuSyncServer` in Info.plist, written by `build-app.sh` from
+`QUIPU_SYNC_SERVER`, or that variable in the environment of a debug build. Its transport and browser
+are injected in `QuipuApp`; the self-test gives it a `FakeCloud` (SelfTest.swift).
 
 **Command line.** `apps/cli` is `quipu`, for changing many tasks at once and for Claude Code. It
 opens the data folder as the app does (`TodoStore(directory:)`) and, when `account.json` is there, links

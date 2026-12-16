@@ -1,7 +1,7 @@
 import Foundation
 import TodoCore
 
-final class OpenAIDrafter {
+final class OpenAI {
     static let defaultModel = "gpt-6-luna"
 
     struct Failure: LocalizedError {
@@ -12,7 +12,6 @@ final class OpenAIDrafter {
 
     var transport: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
     private let store: TodoStore
-    private var recapWritings: [String: RecapPrompt.Writing] = [:]
 
     init(store: TodoStore) {
         self.store = store
@@ -28,27 +27,6 @@ final class OpenAIDrafter {
     }
 
     var isReady: Bool { !key.isEmpty }
-
-    func draftTasks(from text: String, revising: (drafts: [TaskDraft], change: String)? = nil) async throws -> DraftingPrompt.Reply {
-        let lists = store.state.lists.values.filter { !$0.isArchived }
-            .map { (name: $0.displayTitle, id: $0.id) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let prompt = DraftingPrompt(now: store.now(), calendar: store.calendar, lists: lists)
-        var input = [["role": "user", "content": text]]
-        if let revising {
-            input += [["role": "assistant", "content": prompt.answer(revising.drafts)], ["role": "user", "content": revising.change]]
-        }
-        return try prompt.reply(fromJSON: try await ask(instructions: prompt.instructions, input: input, schema: ("tasks", prompt.schema)))
-    }
-
-    func writeRecap(_ prompt: RecapPrompt) async throws -> RecapPrompt.Writing {
-        let input = prompt.input
-        if let writing = recapWritings[input] { return writing }
-        let answer = try await ask(instructions: prompt.instructions, input: [["role": "user", "content": input]], schema: ("recap", prompt.schema), timeout: 300)
-        let writing = try prompt.writing(fromJSON: answer)
-        recapWritings[input] = writing
-        return writing
-    }
 
     func models() async throws -> [String] {
         var request = URLRequest(url: URL(string: "https://api.openai.com/v1/models")!, timeoutInterval: 30)
@@ -69,12 +47,9 @@ final class OpenAIDrafter {
             .map(\.id)
     }
 
-    private func ask(
-        instructions: String, input: [[String: String]], schema: (name: String, value: [String: Any]), timeout: TimeInterval = 60
-    ) async throws -> Data {
+    func ask(_ question: AIQuestion, within time: TimeInterval) async throws -> Data {
         func send(reasoning: Bool) async throws -> Data {
-            let request = try request(instructions: instructions, input: input, schema: schema, reasoning: reasoning, timeout: timeout)
-            let (data, response) = try await transport(request)
+            let (data, response) = try await transport(try request(question, reasoning: reasoning, timeout: time))
             return try Self.answer(from: data, response: response)
         }
         do {
@@ -84,20 +59,17 @@ final class OpenAIDrafter {
         }
     }
 
-    private func request(
-        instructions: String, input: [[String: String]], schema: (name: String, value: [String: Any]),
-        reasoning: Bool, timeout: TimeInterval
-    ) throws -> URLRequest {
+    private func request(_ question: AIQuestion, reasoning: Bool, timeout: TimeInterval) throws -> URLRequest {
         var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = [
             "model": model,
-            "instructions": instructions,
-            "input": input,
+            "instructions": question.instructions,
+            "input": question.input,
             "store": false,
-            "text": ["format": ["type": "json_schema", "name": schema.name, "schema": schema.value, "strict": true]],
+            "text": ["format": ["type": "json_schema", "name": question.schema.name, "schema": question.schema.value, "strict": true]],
         ]
         if reasoning { body["reasoning"] = ["effort": "low"] }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)

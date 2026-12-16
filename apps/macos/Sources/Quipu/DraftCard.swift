@@ -75,11 +75,11 @@ final class Drafting {
     private(set) var asking: String?
     private(set) var failure: String?
     var change = ""
-    @ObservationIgnored private let drafter: OpenAIDrafter
+    @ObservationIgnored private let drafter: Drafter
     @ObservationIgnored private var request: Task<Void, Never>?
     @ObservationIgnored private var again: (() -> Void)?
 
-    init(drafter: OpenAIDrafter) {
+    init(drafter: Drafter) {
         self.drafter = drafter
     }
 
@@ -93,7 +93,7 @@ final class Drafting {
     func read(_ text: String) {
         ask(L("Reading your text…")) { [drafter] in
             let reply = try await drafter.draftTasks(from: text)
-            guard !reply.drafts.isEmpty else { throw OpenAIDrafter.Failure(message: L("Found nothing to add.")) }
+            guard !reply.drafts.isEmpty else { throw Drafter.Failure(message: L("Found nothing to add.")) }
             return Version(source: text, items: reply.drafts.map(DraftItem.init))
         }
     }

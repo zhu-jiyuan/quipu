@@ -33,7 +33,23 @@ public struct SyncAnswer: Equatable, Codable, Sendable {
         public var cursor: Int
     }
 
+    public struct Account: Equatable, Codable, Sendable {
+        public struct Usage: Equatable, Codable, Sendable {
+            public var requests: Int
+            public var inputTokens: Int
+            public var outputTokens: Int
+
+            enum CodingKeys: String, CodingKey {
+                case requests, inputTokens = "input_tokens", outputTokens = "output_tokens"
+            }
+        }
+
+        public var plan: String?
+        public var usage: Usage
+    }
+
     public var spaces: [ID: Space]
+    public var account: Account?
 }
 
 public struct SyncLedger: Equatable, Sendable {

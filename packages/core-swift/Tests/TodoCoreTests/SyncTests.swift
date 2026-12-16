@@ -29,6 +29,7 @@ private func wire<Message: Codable>(_ message: Message) throws -> Message {
 }
 
 private final class FakeServer {
+    var account: SyncAnswer.Account?
     private var rows: [ID: (row: SyncRow, seq: Int)] = [:]
     private var gone: [ID: Int] = [:]
     private var seq = 0
@@ -56,7 +57,7 @@ private final class FakeServer {
             rows: rows.values.filter { $0.seq > since }.sorted { $0.seq < $1.seq }.map(\.row),
             gone: gone.filter { $0.value > since }.map(\.key).sorted(),
             cursor: seq
-        )])
+        )], account: account)
     }
 
     func exchange(_ stores: TodoStore...) throws {
@@ -195,6 +196,17 @@ private func act(_ store: TodoStore, _ random: inout Seeded) {
         #expect(try JSONDecoder().decode(SyncAnswer.self, from: Data(answer.utf8)) == SyncAnswer(spaces: [
             space: SyncAnswer.Space(rows: [SyncRow(id: "a", kind: "step", data: ["title": .string("x")])], gone: ["c"], cursor: 9),
         ]))
+    }
+
+    @Test func anAnswerSaysWhatTheAccountHasAndOneFromAnOlderServerSaysNothing() throws {
+        func account(_ json: String) throws -> SyncAnswer.Account? {
+            try JSONDecoder().decode(SyncAnswer.self, from: Data(#"{"spaces":{}\#(json)}"#.utf8)).account
+        }
+        let json = #""usage":{"requests":12,"input_tokens":30000,"output_tokens":1800}"#
+        let usage = SyncAnswer.Account.Usage(requests: 12, inputTokens: 30000, outputTokens: 1800)
+        #expect(try account(#","account":{"plan":"pro",\#(json)}"#) == SyncAnswer.Account(plan: "pro", usage: usage))
+        #expect(try account(#","account":{"plan":null,\#(json)}"#) == SyncAnswer.Account(plan: nil, usage: usage))
+        #expect(try account("") == nil)
     }
 
     @Test func aCharacterTheServerCannotKeepIsLeftOut() throws {
@@ -516,6 +528,17 @@ private func act(_ store: TodoStore, _ random: inout Seeded) {
         }
         #expect(store.ledger?.marks[id] == .whole)
     }
+
+    @Test func itTellsWhatTheLatestAnswerSaidAboutTheAccount() async throws {
+        let server = FakeServer()
+        let sync = engine(try device(), server)
+        try await sync.sync()
+        #expect(sync.account == nil)
+
+        server.account = SyncAnswer.Account(plan: "pro", usage: .init(requests: 1, inputTokens: 900, outputTokens: 80))
+        try await sync.sync()
+        #expect(sync.account == server.account)
+    }
 }
 
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["QUIPU_SYNC_URL"] != nil)) @MainActor
@@ -564,5 +587,14 @@ struct SyncEndToEndTests {
         #expect(stores[0].state.inbox?.id == ada)
         #expect(stores[2].state.inbox?.id == bob)
         #expect(Set(stores[2].state.rowIDs).isDisjoint(with: stores[0].state.rowIDs))
+    }
+
+    @Test func theAnswerSaysWhatTheAccountHas() async throws {
+        try #require(!tokens.isEmpty)
+        let store = try unlinked()
+        store.link(inbox: try await space(of: tokens[0]))
+        let engine = SyncEngine(store: store, server: server, token: tokens[0])
+        try await engine.sync()
+        #expect(engine.account == SyncAnswer.Account(plan: nil, usage: .init(requests: 0, inputTokens: 0, outputTokens: 0)))
     }
 }

@@ -98,7 +98,7 @@ extension SelfTest {
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
             return body?["input"] as? [[String: String]] ?? []
         }
-        model.drafter.transport = { request in
+        model.drafter.openAI.transport = { request in
             let body = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let answer: (Data, Int)
             if request.url?.lastPathComponent == "models" {
@@ -134,8 +134,8 @@ extension SelfTest {
         store.settings.openAIKey = "test-key"
         await ui.pause()
         check("with a key the AI button shows", ui.exists("add-task-ai"))
-        check("the default model is used until another is chosen", model.drafter.model == OpenAIDrafter.defaultModel)
-        let listed = try? await model.drafter.models()
+        check("the default model is used until another is chosen", model.drafter.openAI.model == OpenAI.defaultModel)
+        let listed = try? await model.drafter.openAI.models()
         check("the model list keeps text models, newest first", listed == ["gpt-6-luna", "o3", "gpt-4o-mini"])
         store.settings.openAIModel = "gpt-4o-mini"
         await ui.pressReturn([.command])
@@ -251,7 +251,7 @@ extension SelfTest {
             (tone.rawValue, ["titles": ["\(tone.rawValue) A", "\(tone.rawValue) B"], "comments": ["\(tone.rawValue) note"], "captions": ["\(tone.rawValue) caption"]])
         })
         let envelope = reply(["voices": voices, "picks": [["n": 1, "reason": "37 boxes"]], "keywords": ["moving"]])
-        model.drafter.transport = { request in
+        model.drafter.openAI.transport = { request in
             asked.append(request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "")
             return (envelope, HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
@@ -1253,6 +1253,94 @@ extension SelfTest {
               cloud.account == nil && !FileManager.default.fileExists(atPath: session.path) && store.ledger == nil
                   && task(titled: "From another Mac") != nil)
         settings.close()
+    }
+
+    func aiOnAPlan() async {
+        guard let cloud = model.cloud else { return check("a self-test build has an account to sign in to", false) }
+        let fake = FakeCloud.shared
+        let drafts: [String: Any] = ["summary": "", "tasks": ["订机票", "订酒店"].map { title in
+            ["title": title, "due": NSNull(), "remind": NSNull(), "repeat": NSNull(), "list": NSNull(),
+             "steps": [], "important": false, "tags": [], "note": ""] as [String: Any]
+        }]
+        fake.aiAnswer = String(data: try! JSONSerialization.data(withJSONObject: drafts), encoding: .utf8)!
+        fake.usage = (requests: 12, inputTokens: 30000, outputTokens: 1800)
+        var toOpenAI: [URLRequest] = []
+        model.drafter.openAI.transport = { request in
+            if request.url?.lastPathComponent == "responses" { toOpenAI.append(request) }
+            return (reply(drafts), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        func questions() -> [URLRequest] { fake.asked.filter { $0.httpMethod == "POST" && $0.url?.path == "/ai" } }
+        func asked(_ method: String) -> [String] {
+            fake.asked.filter { $0.httpMethod == method && $0.url?.path.hasPrefix("/ai/") == true }.compactMap(\.url?.path)
+        }
+        func openSettings() async -> NSWindow? {
+            await ui.menuKey(",")
+            await ui.pause(0.8)
+            let settings = NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.contains("Settings") == true }
+            if let settings { ui.scroll(settings, toEnd: false) }
+            await ui.pause(0.3)
+            return settings
+        }
+
+        guard let settings = await openSettings() else { return check("Settings opens", false) }
+        await ui.click("account-sign-in", in: settings)
+        await ui.pause(3)
+        check("signed in without a plan, Settings shows no plan, no usage and no one to answer",
+              cloud.account != nil && !ui.exists("account-plan") && !ui.exists("account-usage") && ui.text("ai-answerer") == L("No one"))
+        settings.close()
+        await ui.click("add-task-field")
+        await ui.type("下周去上海出差，订机票和酒店")
+        check("signed in without a plan or a key, there is no AI button", !ui.exists("add-task-ai"))
+
+        fake.plan = "pro"
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        await ui.pause(2.5)
+        check("once the server says the account has a plan, the AI button shows", cloud.plan == "pro" && ui.exists("add-task-ai"))
+        guard let planned = await openSettings() else { return check("Settings opens again", false) }
+        let used = L("%d requests, %@ tokens", 12, 31800.formatted(.number.notation(.compactName)))
+        check("Settings shows the plan, this month's usage and who answers",
+              ui.text("account-plan") == "pro" && ui.text("account-usage") == used && ui.text("ai-answerer") == L("Quipu’s AI, on your plan"))
+        await ui.snapshot("19-ai-plan", of: planned)
+        planned.close()
+
+        await ui.click("add-task-field")
+        await ui.pressReturn([.command])
+        await ui.pause(1)
+        let question = questions().last
+        let body = question?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        let schema = body?["schema"] as? [String: Any]
+        check("⌘↩ sends the question to the server with the session: instructions, the text and the schema, no model",
+              questions().count == 1 && question?.value(forHTTPHeaderField: "Authorization") == "Bearer self-test"
+                  && (body?["instructions"] as? String)?.isEmpty == false && schema?["name"] as? String == "tasks" && schema?["schema"] != nil
+                  && (body?["input"] as? [[String: String]]) == [["role": "user", "content": "下周去上海出差，订机票和酒店"]]
+                  && body?["model"] == nil)
+        check("it asks for the answer until it is there, and nothing goes to OpenAI", asked("GET").count == 2 && toOpenAI.isEmpty)
+        check("the server's drafts show", ui.text("draft-title-0") == "订机票" && ui.text("draft-title-1") == "订酒店")
+        await ui.pause(2.5)
+        check("the account syncs soon after an answer, so the usage shown is fresh", cloud.usage?.requests == 13)
+
+        await ui.click("draft-suggestion-0")
+        await ui.pressEscape()
+        await ui.pause(0.6)
+        check("Escape during a question tells the server to stop it",
+              questions().count == 2 && asked("DELETE").count == 1 && asked("DELETE").first == asked("GET").last)
+        check("and keeps the drafts", ui.exists("draft-title-1"))
+
+        store.settings.openAIKey = "test-key"
+        await ui.pause()
+        await ui.click("add-task-field")
+        await ui.pressReturn([.command])
+        await ui.pause(0.6)
+        check("with a key the question goes to OpenAI and not to the server",
+              toOpenAI.count == 1 && toOpenAI.first?.value(forHTTPHeaderField: "Authorization") == "Bearer test-key" && questions().count == 2)
+
+        await ui.click("add-task-field")
+        await ui.pressEscape()
+        ui.selectAll()
+        (ui.window.firstResponder as? NSTextView)?.deleteBackward(nil)
+        fake.plan = nil
+        fake.usage = (requests: 0, inputTokens: 0, outputTokens: 0)
+        await ui.pause()
     }
 
     func reopenFromTheDock() async {

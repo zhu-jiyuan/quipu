@@ -9,6 +9,13 @@ struct CloudSettings: View {
             if let account = cloud.account {
                 LabeledContent(L("Signed in with GitHub"), value: "@\(account.login)")
                     .testID("account-login", value: account.login)
+                if let plan = cloud.plan, let usage = cloud.usage {
+                    LabeledContent(L("Plan"), value: plan.capitalized)
+                        .testID("account-plan", value: plan)
+                    let used = L("%d requests, %@ tokens", usage.requests, (usage.inputTokens + usage.outputTokens).formatted(.number.notation(.compactName)))
+                    LabeledContent(L("AI this month"), value: used)
+                        .testID("account-usage", value: used)
+                }
                 if let syncedAt = cloud.syncedAt {
                     LabeledContent(L("Last synced"), value: syncedAt.formatted(date: .omitted, time: .shortened))
                 }

@@ -7,6 +7,7 @@ public final class SyncEngine {
     }
 
     public var transport: (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    public private(set) var account: SyncAnswer.Account?
     private let store: TodoStore
     private let server: URL
     private let token: String
@@ -32,7 +33,9 @@ public final class SyncEngine {
             let (data, response) = try await transport(call)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 else { throw status == 401 ? Failure.unauthorized : Failure.status(status) }
-            store.merge(try JSONDecoder().decode(SyncAnswer.self, from: data), to: request)
+            let answer = try JSONDecoder().decode(SyncAnswer.self, from: data)
+            account = answer.account
+            store.merge(answer, to: request)
         } while store.ledger?.pending.isEmpty == false
     }
 }

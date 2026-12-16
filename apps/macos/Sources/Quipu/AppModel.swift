@@ -6,7 +6,7 @@ import TodoCore
 @Observable
 final class AppModel {
     let store: TodoStore
-    let drafter: OpenAIDrafter
+    let drafter: Drafter
     let attachments: AttachmentFiles
     let updater: Updater?
     let cloud: Cloud?
@@ -61,7 +61,7 @@ final class AppModel {
 
     init(store: TodoStore, dataDirectory: URL, stage: Stage, updater: Updater?, cloud: Cloud?) {
         self.store = store
-        self.drafter = OpenAIDrafter(store: store)
+        self.drafter = Drafter(store: store, cloud: cloud)
         self.attachments = AttachmentFiles(root: dataDirectory.appendingPathComponent("attachments"), store: store)
         self.updater = updater
         self.cloud = cloud

@@ -94,23 +94,42 @@ private struct AISettings: View {
     @State private var failure: String?
     @Environment(\.journal) private var journal
 
+    private var openAI: OpenAI { model.drafter.openAI }
+
     var body: some View {
         @Bindable var store = model.store
         Section(L("AI")) {
             SecureField(L("OpenAI API key"), text: $store.settings.openAIKey)
             Picker(L("Model"), selection: $store.settings.openAIModel) {
-                Text(String(format: L("Default (%@)"), OpenAIDrafter.defaultModel)).tag("")
+                Text(String(format: L("Default (%@)"), OpenAI.defaultModel)).tag("")
                 ForEach(choices, id: \.self) { Text($0).tag($0) }
             }
-            .disabled(!model.drafter.isReady)
+            .disabled(!openAI.isReady)
             if let failure {
                 Text(failure).font(.caption).foregroundStyle(journal.alert)
             }
-            Text(L("Type or paste a text in the add field and press ⌘↩: AI drafts the task with its steps and notes, which you can edit or ask it to change before adding. Recap sends the tasks done in its period, with their steps and notes, to write its words. Nothing is sent to OpenAI otherwise."))
+            LabeledContent(L("Answered by"), value: answerer)
+                .testID("ai-answerer", value: answerer)
+            Text(caption)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(journal.muted)
         }
-        .task(id: model.drafter.key) { await loadModels() }
+        .task(id: openAI.key) { await loadModels() }
+    }
+
+    private var answerer: String {
+        switch model.drafter.answerer {
+        case .openAI: return L("Your OpenAI key")
+        case .server: return L("Quipu’s AI, on your plan")
+        case nil: return L("No one")
+        }
+    }
+
+    private var caption: String {
+        guard let host = model.cloud?.server.host else {
+            return L("Type or paste a text in the add field and press ⌘↩: AI drafts the task with its steps and notes, which you can edit or ask it to change before adding. Recap sends the tasks done in its period, with their steps and notes, to write its words. With a key, all of it goes straight to OpenAI. Nothing is sent otherwise.")
+        }
+        return L("Type or paste a text in the add field and press ⌘↩: AI drafts the task with its steps and notes, which you can edit or ask it to change before adding. Recap sends the tasks done in its period, with their steps and notes, to write its words. With a key, all of it goes straight to OpenAI. Without one, on a plan, it goes to OpenAI through %@, which keeps none of it and only counts the tokens. Nothing is sent otherwise.", host)
     }
 
     private var choices: [String] {
@@ -120,14 +139,14 @@ private struct AISettings: View {
 
     private func loadModels() async {
         failure = nil
-        guard model.drafter.isReady else {
+        guard openAI.isReady else {
             models = []
             return
         }
         try? await Task.sleep(for: .milliseconds(400))
         guard !Task.isCancelled else { return }
         do {
-            models = try await model.drafter.models()
+            models = try await openAI.models()
         } catch {
             if !Task.isCancelled { failure = error.localizedDescription }
         }

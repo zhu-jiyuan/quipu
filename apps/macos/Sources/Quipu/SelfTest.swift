@@ -68,6 +68,7 @@ final class SelfTest {
             "update-check": updateCheck,
             "update-install": updateInstall,
             "account": account,
+            "ai-plan": aiOnAPlan,
             "command-line": commandLine,
             "reopen": reopenFromTheDock,
         ]
@@ -226,9 +227,14 @@ final class FakeCloud {
     static let space = "5b1a0000-0000-4000-8000-00000000c10d"
     var invited = true
     var browsed: [URL] = []
+    var plan: String?
+    var usage = (requests: 0, inputTokens: 0, outputTokens: 0)
+    var aiAnswer = ""
+    private(set) var asked: [URLRequest] = []
     private(set) var rows: [ID: (kind: String, data: [String: Any], seq: Int)] = [:]
     private var gone: [ID: Int] = [:]
     private var seq = 0
+    private var questions: [String: Int] = [:]
 
     func put(_ task: TodoTask) {
         var data = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(task)) as! [String: Any]
@@ -242,16 +248,40 @@ final class FakeCloud {
         rows[id] = (kind, data, seq)
     }
 
-    func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
+    @MainActor func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
         func reply(_ status: Int, _ body: Data = Data()) -> (Data, URLResponse) {
             (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
-        switch (request.httpMethod ?? "", request.url?.path ?? "") {
+        func reply(_ status: Int, json: [String: Any]) throws -> (Data, URLResponse) {
+            reply(status, try JSONSerialization.data(withJSONObject: json))
+        }
+        asked.append(request)
+        let path = request.url?.path ?? ""
+        let signedIn = request.value(forHTTPHeaderField: "Authorization") == "Bearer self-test"
+        switch (request.httpMethod ?? "", path) {
         case ("POST", "/auth/github"):
             guard invited else { return reply(403) }
             return reply(200, try JSONEncoder().encode(Account(login: "ada", space: Self.space, token: "self-test")))
+        case ("POST", "/ai"):
+            guard signedIn else { return try reply(401, json: ["error": "unauthorized"]) }
+            guard plan != nil else { return try reply(403, json: ["error": "no_plan"]) }
+            let id = UUID().uuidString.lowercased()
+            questions[id] = 0
+            return try reply(202, json: ["id": id])
+        case ("GET", _) where path.hasPrefix("/ai/"):
+            guard signedIn else { return try reply(401, json: ["error": "unauthorized"]) }
+            try await Task.sleep(for: .milliseconds(300))
+            let id = String(path.dropFirst("/ai/".count))
+            guard let times = questions[id] else { return try reply(404, json: ["error": "not_found"]) }
+            questions[id] = times + 1
+            guard times > 0 else { return reply(202) }
+            usage.requests += 1
+            return try reply(200, json: ["text": aiAnswer])
+        case ("DELETE", _) where path.hasPrefix("/ai/"):
+            questions[String(path.dropFirst("/ai/".count))] = nil
+            return reply(204)
         case ("POST", "/sync"):
-            guard request.value(forHTTPHeaderField: "Authorization") == "Bearer self-test" else { return reply(401) }
+            guard signedIn else { return reply(401) }
             let asked = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
             for change in asked["changes"] as? [[String: Any]] ?? [] {
                 guard let id = change["id"] as? ID else { continue }
@@ -273,7 +303,11 @@ final class FakeCloud {
             let sent = rows.filter { $0.value.seq > since }.sorted { $0.value.seq < $1.value.seq }
                 .map { ["id": $0.key, "kind": $0.value.kind, "data": $0.value.data] as [String: Any] }
             let space: [String: Any] = ["rows": sent, "gone": gone.filter { $0.value > since }.map(\.key), "cursor": seq]
-            return reply(200, try JSONSerialization.data(withJSONObject: ["spaces": [Self.space: space]]))
+            let account: [String: Any] = [
+                "plan": plan ?? NSNull(),
+                "usage": ["requests": usage.requests, "input_tokens": usage.inputTokens, "output_tokens": usage.outputTokens],
+            ]
+            return try reply(200, json: ["spaces": [Self.space: space], "account": account])
         default:
             return reply(204)
         }
@@ -285,7 +319,7 @@ extension Cloud {
         let fake = FakeCloud.shared
         return Cloud(
             server: URL(string: "https://sync.self-test")!, store: store, file: Account.file(in: folder),
-            transport: { request in try await MainActor.run { try fake.answer(request) } },
+            transport: { request in try await fake.answer(request) },
             browse: { page in
                 fake.browsed.append(page)
                 let asked = URLComponents(url: page, resolvingAgainstBaseURL: false)?.queryItems ?? []

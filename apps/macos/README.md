@@ -22,18 +22,24 @@ The add field reads dates, times, repeats and `#tags` as you type ("周五下午
 #home"). The words it read are tinted, and each detail shows as a chip; a chip's ✕ keeps its words in
 the title instead.
 
-For a longer text, such as a pasted note or something dictated, put an OpenAI API key in Settings ›
-General › AI. Then ⌘↩ (or ✨) sends the field's text to OpenAI, and a card shows the task it drafted
-with its day, steps and note (several tasks only for separate goals). Everything on the card can be
+For a longer text, such as a pasted note or something dictated, AI can draft the tasks: with an OpenAI
+API key in Settings › General › AI, or signed in to an account whose plan includes AI. Then ⌘↩ (or ✨)
+sends the field's text to OpenAI, and a card shows the task it drafted with its day, steps and note
+(several tasks only for separate goals). Everything on the card can be
 edited where it is: Return in a step starts the next, Return in an empty one ends the steps. To have
 AI change the drafts, click a suggestion or type what to change; "Undo this change" goes back. If the
 text in the field changes, the card says so and ⌘↩ reads it again. Return adds the drafts as one undo
 step; Esc stops a request or closes the card. The text and the drafts leave the Mac only when AI is
-asked. The key is kept in `settings.json` in the data
-directory. With none there, `OPENAI_API_KEY` from the environment is used: for development put it in
-`mise.local.toml` (ignored by git) under `[env]`. The model is `gpt-6-luna` unless another is picked
-from the list Settings fetches for the key; models that do not reason are asked without the effort
-setting.
+asked.
+
+With a key, the text goes straight to OpenAI, and a request that fails says so; it never goes to the
+plan instead. The key is kept in `settings.json` in the data directory. With none there,
+`OPENAI_API_KEY` from the environment is used: for development put it in `mise.local.toml` (ignored by
+git) under `[env]`. The model is `gpt-6-luna` unless another is picked from the list Settings fetches
+for the key; models that do not reason are asked without the effort setting. Without a key, on a plan,
+the text goes to the sync server, which asks OpenAI with a model it picks, keeps none of the text and
+only counts the tokens; Esc tells it to stop. Settings › General › AI says who answers now, and Account
+shows the plan with this month's requests and tokens. With neither, there is no ✨.
 
 ## Memories (回忆)
 
@@ -59,11 +65,11 @@ for the period, a note from the cashier, the total against the period before, pi
 a chart, the streak, the earliest and latest finish. The stamp comes down and stickers fly; with
 Reduce Motion on, it is all there at once.
 
-With an OpenAI key, the title, the note, the picks, the keywords and a caption to post are written
+With AI, by a key or a plan, the title, the note, the picks, the keywords and a caption to post are written
 from every task done in the period, steps and notes included, in four tones with three takes each,
 in one request per period (a year of about 1,300 tasks is roughly 80,000 tokens and ten seconds).
-The words never say how they were written. Without a key, or if the request fails, plain words from
-the figures take their place.
+The words never say how they were written. Without AI, or if the request fails, plain words from the
+figures take their place.
 
 Save picture puts a 1080 × 1440 picture in Downloads; Copy picture and Share… hand it on. Print
 receipt… prints the whole receipt with the full list, on as many pages as it takes. Steps keep no
@@ -179,6 +185,9 @@ and settings stay on the Mac. Changes made on two Macs meet a field at a time; f
 one that reaches the server last stands. A change from another Mac empties undo. Sign Out keeps
 everything on the Mac and stops syncing. The session is kept in `account.json` in the data directory.
 
+An account can have a plan that includes AI. Then AI works without a key of your own (see Adding
+tasks), and Account shows the plan and this month's AI requests and tokens, as of the last sync.
+
 `QUIPU_SYNC_SERVER=https://… mise run macos:build` makes a build for a server, and a release build
 takes it from the repository variable of that name. A debug build reads it from the environment: put
 it in `mise.local.toml`. The server has a repository of its own, `quipu-server`.
@@ -237,7 +246,8 @@ Sources/Quipu
   AppCommands           The menu bar
   AppModel              Selection and focus on top of the store
   TaskField             The add field, which tints the words the date parser read
-  OpenAIDrafter         The requests that draft tasks from a text, change them and word a recap
+  Drafter               What is asked of AI (drafts, a change to them, a recap's words) and of whom
+  OpenAI                Asking OpenAI directly with the person's key; the models Settings offers
   DraftCard             The drafts to edit, or to have AI change, before adding
   *View, TaskRow        Sidebar | task pane | detail or suggestions
   Sidebar*, SmartList   The sidebar: rows and what both layouts share, the grid layout, cards, drops
@@ -246,7 +256,7 @@ Sources/Quipu
   Reminders, QuickAdd   Notifications; the ⌃⌥Space panel
   AttachmentFiles       The copies of attached files in the data directory
   Updater, UpdateSheet  Asking GitHub for a newer release and putting it in place; its card
-  Cloud, GitHubSignIn   The account and when to sync; signing in through the browser
+  Cloud, GitHubSignIn   The account, when to sync and the server's AI; signing in through the browser
   CloudSettings         The account in Settings
   DateText, DatePopover How a day, a time and a repeat read; the pop-up that picks a date
   Stage                 How windows come forward; the self-test swaps it to stay unseen
